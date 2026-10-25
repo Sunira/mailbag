@@ -1,0 +1,82 @@
+name: Mailbag
+
+options:
+  bundleIdPrefix: dev.sunira
+  deploymentTarget:
+    iOS: "27.0"                          # Only uses APIs from iOS 17 and earlier; lower this if you want wider reach
+  xcodeVersion: "27.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"                 # Swift 6 language mode (Xcode 27 ships the Swift 6.4 compiler)
+    SWIFT_STRICT_CONCURRENCY: complete
+    TARGETED_DEVICE_FAMILY: "1"          # iPhone only
+    DEVELOPMENT_TEAM: "8TW4XLJG6D"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  Mailbag:
+    type: application
+    platform: iOS
+    sources:
+      - path: Mailbag
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sunira.mailbag
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: Mailbag/Info.plist
+      properties:
+        CFBundleDisplayName: Mailbag
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Fraunces-Variable.ttf
+          - Fraunces-Italic-Variable.ttf
+          - InstrumentSans-Variable.ttf
+          - DMMono-Regular.ttf
+          - DMMono-Medium.ttf
+          - Lora-Variable.ttf
+          - Lora-Italic-Variable.ttf
+        NSCameraUsageDescription: Mailbag uses the camera to scan the front and back of your postcards.
+        NSPhotoLibraryAddUsageDescription: Mailbag can save your postcard scans to Photos.
+        NSPhotoLibraryUsageDescription: Mailbag needs full Photos access only to keep your scans together in a Mailbag album.
+
+  MailbagTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MailbagTests
+    dependencies:
+      - target: Mailbag
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sunira.mailbag.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  Mailbag:
+    build:
+      targets:
+        Mailbag: all
+        MailbagTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - MailbagTests
+    archive:
+      config: Release

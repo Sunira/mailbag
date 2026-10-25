@@ -1,0 +1,11 @@
+*.xcodeproj
+xcuserdata/
+DerivedData/
+.DS_Store
+Mailbag/Info.plist
+build.log
+build.status
+.rebuild*
+DerivedData.build.txt
+__pycache__/
+*.pyc

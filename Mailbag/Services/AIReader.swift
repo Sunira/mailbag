@@ -1,0 +1,259 @@
+import Foundation
+import UIKit
+
+/// Which service, if any, reads the back of a card instead of (well, on top of) on-device OCR.
+enum AIProvider: String, CaseIterable, Identifiable, Sendable {
+    case off, claude, openAI
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .claude: "Claude"
+        case .openAI: "OpenAI"
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .off: ""
+        case .claude: "claude-sonnet-5"
+        case .openAI: "gpt-6-sol"
+        }
+    }
+
+    /// Suggestions shown in Settings; any model ID the provider accepts can be typed instead.
+    var suggestedModels: [(id: String, label: String)] {
+        switch self {
+        case .off: []
+        case .claude: [
+            ("claude-sonnet-5", "Claude Sonnet 5 (recommended)"),
+            ("claude-haiku-4-5-20251001", "Claude Haiku 4.5 (cheapest)"),
+            ("claude-opus-5-5", "Claude Opus 5.5 (most careful)"),
+        ]
+        case .openAI: [
+            ("gpt-6-sol", "GPT-6 Sol (recommended)"),
+            ("gpt-6-luna", "GPT-6 Luna (cheapest)"),
+            ("gpt-6-astra", "GPT-6 Astra (most capable)"),
+        ]
+        }
+    }
+
+    var keyPlaceholder: String {
+        switch self {
+        case .off: ""
+        case .claude: "sk-ant-…"
+        case .openAI: "sk-…"
+        }
+    }
+
+    var keysURL: URL? {
+        switch self {
+        case .off: nil
+        case .claude: URL(string: "https://platform.claude.com/settings/keys")
+        case .openAI: URL(string: "https://platform.openai.com/api-keys")
+        }
+    }
+
+    var keychainAccount: String { "apikey.\(rawValue)" }
+    var modelSettingKey: String { "aiModel.\(rawValue)" }
+}
+
+/// What the model read off the card.
+struct AIReading: Equatable, Sendable, Decodable {
+    var postcrossingID: String?
+    var countryCode: String?
+    var message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case postcrossingID = "postcrossing_id"
+        case countryCode = "country_code"
+        case message
+    }
+
+    var countryName: String? {
+        countryCode.flatMap(CardID.countryName(for:))
+    }
+
+    /// Sender for received cards, recipient for sent ones (only Cardzilla IDs name the recipient).
+    func countryName(for direction: PostcardDirection) -> String? {
+        switch direction {
+        case .received: countryName
+        case .sent: postcrossingID.flatMap(CardID.recipientCountryCode(in:)).flatMap(CardID.countryName(for:))
+        }
+    }
+
+    /// Pulls the JSON object out of the model's reply (tolerating code fences or a
+    /// stray sentence around it) and tidies the fields.
+    static func parse(_ text: String) throws -> AIReading {
+        guard
+            let start = text.firstIndex(of: "{"),
+            let end = text.lastIndex(of: "}"),
+            start < end
+        else { throw AIReaderError.unreadableResponse }
+
+        var reading = try JSONDecoder().decode(AIReading.self, from: Data(text[start...end].utf8))
+        // Run the ID through the same normalizer as on-device OCR (fixes case, dashes, O/0 slips).
+        reading.postcrossingID = reading.postcrossingID.flatMap(PostcrossingParser.cardID(in:))
+        if reading.countryCode == nil, let id = reading.postcrossingID {
+            reading.countryCode = String(id.prefix(2))
+        }
+        reading.countryCode = reading.countryCode?.uppercased()
+        reading.message = reading.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return reading
+    }
+}
+
+enum AIReaderError: LocalizedError, Equatable {
+    case missingKey
+    case imageEncoding
+    case http(status: Int, detail: String)
+    case unreadableResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .missingKey: "Add an API key in Settings first."
+        case .imageEncoding: "The scan couldn’t be prepared for sending."
+        case .http(401, _), .http(403, _): "The API key was rejected. Check it in Settings."
+        case .http(429, _): "The service is busy or your account is out of credit. Try again shortly."
+        case .http(let status, let detail): "The service returned an error (\(status)). \(detail)"
+        case .unreadableResponse: "The reply couldn’t be understood."
+        }
+    }
+}
+
+/// Sends a scan of the back to Claude or OpenAI and asks for the ID, country and message.
+struct AIReader: Sendable {
+    let provider: AIProvider
+    let model: String
+    let apiKey: String
+
+    /// 1280px on the long edge keeps handwriting legible while costing about
+    /// 1,400 image tokens with either provider (~⌈w/28⌉·⌈h/28⌉ for Claude, ~⌈w/32⌉·⌈h/32⌉ for OpenAI).
+    static let maxLongEdge: CGFloat = 1280
+    static let jpegQuality: CGFloat = 0.75
+
+    static let prompt = """
+    This is the back of a postcard, often a Postcrossing card. Reply with only a JSON object, no other text:
+    {"postcrossing_id": string or null, "country_code": string or null, "message": string}
+
+    - postcrossing_id: the card's ID if there is one, exactly as written, in one of two formats: a Postcrossing ID is two letters, a hyphen, then digits (e.g. "DE-1234567"); a Cardzilla ID is two letters, a hyphen, digits, a hyphen, then two more letters (e.g. "DE-12345-US"). Otherwise null.
+    - country_code: the sender's country as an ISO 3166-1 alpha-2 code. Use the ID's first two letters if there is an ID; otherwise judge from the stamps, postmark or message. Null if unsure.
+    - message: only the personal message the sender wrote, transcribed exactly as written, in its original language and spelling, with paragraph breaks as \\n. Leave out the recipient's name and address, the ID, stamps, postmarks, and anything printed on the card (publisher, printer, photographer credits, captions, "Post Card" headings, website addresses). Write [?] for a word you can't read. Use "" if there is no message.
+    """
+
+    /// The configured reader, or nil when AI reading is off or has no key.
+    @MainActor
+    static func configured(defaults: UserDefaults = .standard) -> AIReader? {
+        let provider = AIProvider(rawValue: defaults.string(forKey: AppSettings.aiProvider) ?? "") ?? .off
+        guard provider != .off, let key = KeychainStore.string(for: provider.keychainAccount), !key.isEmpty else { return nil }
+        let model = defaults.string(forKey: provider.modelSettingKey).flatMap { $0.isEmpty ? nil : $0 } ?? provider.defaultModel
+        return AIReader(provider: provider, model: model, apiKey: key)
+    }
+
+    /// Downscaled JPEG to send. Runs off the main actor.
+    static func preparedJPEG(_ image: UIImage) -> Data? {
+        ImageProcessing.normalized(image, maxDimension: maxLongEdge).jpegData(compressionQuality: jpegQuality)
+    }
+
+    func read(_ image: UIImage) async throws -> AIReading {
+        guard let jpeg = await Task.detached(priority: .userInitiated, operation: { Self.preparedJPEG(image) }).value else {
+            throw AIReaderError.imageEncoding
+        }
+        let text = try await send(makeRequest(jpeg: jpeg, prompt: Self.prompt, maxTokens: 1024))
+        return try AIReading.parse(text)
+    }
+
+    /// A tiny text-only request, used by Settings to check the key and model.
+    func verify() async throws {
+        _ = try await send(makeRequest(jpeg: nil, prompt: "Reply with the single word OK.", maxTokens: 16))
+    }
+
+    // MARK: Requests
+
+    func makeRequest(jpeg: Data?, prompt: String, maxTokens: Int) throws -> URLRequest {
+        guard !apiKey.isEmpty else { throw AIReaderError.missingKey }
+        var request: URLRequest
+        let body: [String: Any]
+
+        switch provider {
+        case .claude:
+            request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            var content: [[String: Any]] = []
+            if let jpeg {
+                content.append(["type": "image", "source": [
+                    "type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString(),
+                ]])
+            }
+            content.append(["type": "text", "text": prompt])
+            body = ["model": model, "max_tokens": maxTokens, "messages": [["role": "user", "content": content]]]
+
+        case .openAI:
+            request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            var content: [[String: Any]] = [["type": "input_text", "text": prompt]]
+            if let jpeg {
+                content.append([
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())",
+                    "detail": "high",
+                ])
+            }
+            body = ["model": model, "max_output_tokens": maxTokens, "input": [["role": "user", "content": content]]]
+
+        case .off:
+            throw AIReaderError.missingKey
+        }
+
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private func send(_ request: URLRequest) async throws -> String {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw AIReaderError.http(status: status, detail: Self.errorMessage(in: data))
+        }
+        return try Self.extractText(from: data, provider: provider)
+    }
+
+    /// The model's text from a raw response body.
+    static func extractText(from data: Data, provider: AIProvider) throws -> String {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AIReaderError.unreadableResponse
+        }
+        let text: String
+        switch provider {
+        case .claude:
+            // {"content": [{"type": "text", "text": "…"}]}
+            let blocks = json["content"] as? [[String: Any]] ?? []
+            text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+        case .openAI:
+            // {"output": [{"type": "message", "content": [{"type": "output_text", "text": "…"}]}]}
+            let items = json["output"] as? [[String: Any]] ?? []
+            text = items
+                .filter { $0["type"] as? String == "message" }
+                .flatMap { $0["content"] as? [[String: Any]] ?? [] }
+                .filter { $0["type"] as? String == "output_text" }
+                .compactMap { $0["text"] as? String }
+                .joined()
+        case .off:
+            text = ""
+        }
+        guard !text.isEmpty else { throw AIReaderError.unreadableResponse }
+        return text
+    }
+
+    private static func errorMessage(in data: Data) -> String {
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let error = json?["error"] as? [String: Any]
+        return (error?["message"] as? String) ?? ""
+    }
+}
