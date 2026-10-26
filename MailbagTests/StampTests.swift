@@ -31,6 +31,26 @@ struct StampFinderTests {
         #expect(StampFinder.tilt(of: turned) > 8)
         #expect(StampFinder.tilt(of: box(x: 0.8, y: 0.7, width: 0.1, height: 0.2)) < 0.001)
         #expect(StampFinder.bestCandidate([(turned, 0.9)]) == nil)
+        // …unless it's colourful inside, like a stamp stuck on crooked.
+        #expect(StampFinder.bestCandidate([(turned, 0.9)], colourShare: { _ in 0.8 }) == turned)
+    }
+
+    @Test("Colour share counts only the cells inside the quad")
+    func colourShare() {
+        // A 4×4 grid over the whole card; the top-right 2×2 cells are colourful.
+        let colours = grid(["..##", "..##", "....", "...."])
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let topRight = box(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
+        let topHalf = box(x: 0, y: 0.5, width: 1, height: 0.5)
+        #expect(StampFinder.colourShare(of: topRight, in: colours, region: whole) == 1)
+        #expect(StampFinder.colourShare(of: topHalf, in: colours, region: whole) == 0.5)
+    }
+
+    @Test("Point in polygon")
+    func pointInPolygon() {
+        let triangle = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 0.5, y: 1)]
+        #expect(StampFinder.contains(triangle, CGPoint(x: 0.5, y: 0.3)))
+        #expect(!StampFinder.contains(triangle, CGPoint(x: 0.1, y: 0.9)))
     }
 
     @Test("Growing the colour map bridges a thin line across a stamp")
@@ -94,8 +114,9 @@ struct StampFinderTests {
         #expect(StampFinder.largestPatch(in: grid(["....", "...."])) == nil)
     }
 
-    /// A plain back with a message, a postmark and a blue stamp in the top-right corner.
-    private func drawnBack(stamp: CGRect?) -> UIImage {
+    /// A plain back with a message, a postmark and a blue stamp in the top-right corner,
+    /// optionally stuck on crooked by `degrees`.
+    private func drawnBack(stamp: CGRect?, degrees: CGFloat = 0) -> UIImage {
         let size = CGSize(width: 1500, height: 1000)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
@@ -112,10 +133,16 @@ struct StampFinderTests {
             UIColor.darkGray.setStroke()
             postmark.stroke()
             if let stamp {
+                let cg = context.cgContext
+                cg.saveGState()
+                cg.translateBy(x: stamp.midX, y: stamp.midY)
+                cg.rotate(by: degrees * .pi / 180)
+                let local = CGRect(x: -stamp.width / 2, y: -stamp.height / 2, width: stamp.width, height: stamp.height)
                 UIColor(red: 0.18, green: 0.36, blue: 0.66, alpha: 1).setFill()
-                context.fill(stamp)
+                cg.fill(local)
                 UIColor.white.setFill()
-                UIBezierPath(ovalIn: stamp.insetBy(dx: stamp.width * 0.25, dy: stamp.height * 0.25)).fill()
+                UIBezierPath(ovalIn: local.insetBy(dx: stamp.width * 0.25, dy: stamp.height * 0.25)).fill()
+                cg.restoreGState()
             }
         }
     }
@@ -131,6 +158,16 @@ struct StampFinderTests {
         #expect(abs(xs.max()! - stamp.maxX / 1500) < 0.03)
         #expect(abs(ys.min()! - stamp.minY / 1000) < 0.03)
         #expect(abs(ys.max()! - stamp.maxY / 1000) < 0.03)
+    }
+
+    @Test("Finds a stamp stuck on crooked")
+    func findsCrookedStamp() throws {
+        let stamp = CGRect(x: 1150, y: 90, width: 200, height: 250)
+        let quad = try #require(StampFinder.find(in: drawnBack(stamp: stamp, degrees: 20)))
+        #expect(StampFinder.tilt(of: quad) > 12)
+        let corners = CropGeometry.screenCorners(from: quad)
+        let center = CGPoint(x: corners.map(\.x).reduce(0, +) / 4, y: corners.map(\.y).reduce(0, +) / 4)
+        #expect(abs(center.x - stamp.midX / 1500) < 0.03 && abs(center.y - stamp.midY / 1000) < 0.03)
     }
 
     @Test("A back without a stamp gives nothing")
@@ -163,6 +200,65 @@ struct StampCornersTests {
     }
 }
 
+struct StampCutterTests {
+    private let square = [CGPoint(x: 0.2, y: 0.2), CGPoint(x: 0.6, y: 0.2), CGPoint(x: 0.6, y: 0.8), CGPoint(x: 0.2, y: 0.8)]
+
+    @Test("Switching shape keeps the stamp's box")
+    func defaultPoints() {
+        #expect(StampShape.triangle.defaultPoints(around: square) == [CGPoint(x: 0.4, y: 0.2), CGPoint(x: 0.6, y: 0.8), CGPoint(x: 0.2, y: 0.8)])
+        #expect(StampShape.diamond.defaultPoints(around: square).count == 4)
+        #expect(StampCutter.bounds(of: StampShape.diamond.defaultPoints(around: square)) == StampCutter.bounds(of: square))
+    }
+
+    @Test("Points turn with the image")
+    func rotation() {
+        #expect(StampCutter.rotated([CGPoint(x: 0, y: 0)], quarterTurns: 1) == [CGPoint(x: 1, y: 0)])
+        #expect(StampCutter.rotated([CGPoint(x: 1, y: 0)], quarterTurns: 1) == [CGPoint(x: 1, y: 1)])
+        #expect(StampCutter.rotated([CGPoint(x: 0.3, y: 0.1)], quarterTurns: -1) == StampCutter.rotated([CGPoint(x: 0.3, y: 0.1)], quarterTurns: 3))
+        #expect(StampCutter.rotated([CGPoint(x: 0.3, y: 0.1)], quarterTurns: 4) == [CGPoint(x: 0.3, y: 0.1)])
+    }
+
+    private func solidImage(width: CGFloat, height: CGFloat) -> UIImage {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+    }
+
+    private func alpha(of image: UIImage, x: Int, y: Int) -> UInt8 {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(image.cgImage!, in: CGRect(x: -x, y: -(Int(image.size.height) - 1 - y), width: Int(image.size.width), height: Int(image.size.height)))
+        }
+        return pixel[3]
+    }
+
+    @Test("A triangle is cut along its edges, transparent outside")
+    func triangleCut() throws {
+        let image = solidImage(width: 400, height: 400)
+        let points = StampShape.triangle.defaultPoints(around: [CGPoint(x: 0.25, y: 0.25), CGPoint(x: 0.75, y: 0.75)])
+        let cut = try #require(StampCutter.cut(image, shape: .triangle, points: points, quarterTurns: 0))
+        #expect(cut.image.size == CGSize(width: 200, height: 200))
+        #expect(alpha(of: cut.image, x: 5, y: 5) == 0)          // top-left corner, outside the triangle
+        #expect(alpha(of: cut.image, x: 100, y: 150) == 255)    // inside
+        guard case .polygon(let outline) = cut.outline else { Issue.record("expected a polygon"); return }
+        #expect(outline == [CGPoint(x: 0.5, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)])
+    }
+
+    @Test("A sideways stamp comes out upright after a quarter turn")
+    func turnedCut() throws {
+        let image = solidImage(width: 400, height: 400)
+        let wide = [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.9, y: 0.1), CGPoint(x: 0.9, y: 0.5), CGPoint(x: 0.1, y: 0.5)]
+        let cut = try #require(StampCutter.cut(image, shape: .rectangle, points: wide, quarterTurns: 1))
+        #expect(cut.image.size.height > cut.image.size.width)
+        #expect(cut.outline == .rectangle)
+    }
+}
+
 struct StampShelfTests {
     @Test("Groups by country A to Z, ignoring case, unnamed last, keeping each country's order")
     func byCountry() {
@@ -183,5 +279,21 @@ struct PerforatedEdgeTests {
             #expect(centers.contains(corner))
         }
         #expect(centers.allSatisfy { $0.x == 0 || $0.x == 100 || $0.y == 0 || $0.y == 120 })
+    }
+
+    @Test("Triangle holes include every corner and stay on the edges")
+    func triangleHoles() {
+        let corners = [CGPoint(x: 50, y: 0), CGPoint(x: 100, y: 100), CGPoint(x: 0, y: 100)]
+        let centers = PerforatedEdge.holeCenters(along: corners, spacing: 10)
+        for corner in corners { #expect(centers.contains(corner)) }
+        #expect(centers.count > 30)
+    }
+
+    @Test("Round stamps get holes all the way round")
+    func ovalHoles() {
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let centers = PerforatedEdge.holeCenters(aroundOvalIn: rect, spacing: 10)
+        #expect(centers.count == 31)  // π × 100 ≈ 314 / 10
+        #expect(centers.allSatisfy { abs(hypot($0.x - 50, $0.y - 50) - 50) < 0.001 })
     }
 }

@@ -4,11 +4,24 @@ import SwiftUI
 extension Postcard {
     var hasStamp: Bool { stampImageData != nil }
 
-    /// Where the stamp sits on the back, as screen corners (top-left origin,
-    /// top-left / top-right / bottom-right / bottom-left), if known.
+    var stampShape: StampShape {
+        get { StampShape(rawValue: stampShapeRaw) ?? .rectangle }
+        set { stampShapeRaw = newValue.rawValue }
+    }
+
+    /// Where the cut-out handles sat on the back (top-left origin), if known.
     var stampScreenCorners: [CGPoint]? {
         get { StampCorners.points(from: stampCorners) }
         set { stampCorners = newValue.map(StampCorners.flattened) ?? [] }
+    }
+
+    /// How the kept stamp is outlined on the page.
+    var stampOutline: StampOutline {
+        switch stampShape {
+        case .rectangle: .rectangle
+        case .round: .oval
+        case .triangle, .diamond: StampCorners.points(from: stampOutlinePoints).map(StampOutline.polygon) ?? .rectangle
+        }
     }
 
     /// Searches the back for a stamp and keeps it if one turns up. Runs once per
@@ -31,18 +44,30 @@ extension Postcard {
         if let found {
             stampImageData = found.0
             stampScreenCorners = found.1
+            stampShape = .rectangle
+            stampTurns = 0
+            stampOutlinePoints = []
         }
     }
 
     /// Uses a stamp cut by hand on the cut-out screen.
     @MainActor
-    func setStamp(_ image: UIImage, corners: [CGPoint]?) async {
+    func setStamp(_ cut: StampCutter.Cut, shape: StampShape, corners: [CGPoint]?, quarterTurns: Int) async {
+        let image = cut.image
         let data = await Task.detached(priority: .userInitiated) {
-            ImageProcessing.normalized(image, maxDimension: 600).jpegData(compressionQuality: 0.85)
+            // Only shaped stamps need transparency around them.
+            shape == .rectangle ? image.jpegData(compressionQuality: 0.85) : image.pngData()
         }.value
         guard let data else { return }
         stampImageData = data
         stampScreenCorners = corners
+        stampShape = shape
+        stampTurns = quarterTurns
+        if case .polygon(let points) = cut.outline {
+            stampOutlinePoints = StampCorners.flattened(points)
+        } else {
+            stampOutlinePoints = []
+        }
         stampChecked = true
     }
 
@@ -51,19 +76,22 @@ extension Postcard {
     func removeStamp() {
         stampImageData = nil
         stampCorners = []
+        stampOutlinePoints = []
+        stampTurns = 0
         stampChecked = true
     }
 }
 
-/// Stamp corners are stored flat (x, y, x, y…) so the model keeps a plain, syncable type.
+/// Points are stored flat (x, y, x, y…) so the model keeps a plain, syncable type.
 enum StampCorners {
     static func flattened(_ points: [CGPoint]) -> [Double] {
         points.flatMap { [Double($0.x), Double($0.y)] }
     }
 
+    /// Three or more points, or nil.
     static func points(from values: [Double]) -> [CGPoint]? {
-        guard values.count == 8 else { return nil }
-        return stride(from: 0, to: 8, by: 2).map { CGPoint(x: values[$0], y: values[$0 + 1]) }
+        guard values.count >= 6, values.count.isMultiple(of: 2) else { return nil }
+        return stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: values[$0 + 1]) }
     }
 
     /// The part of the back the cut-out screen shows: the stamp with room around it
@@ -73,8 +101,7 @@ enum StampCorners {
         guard let corners, !corners.isEmpty else {
             return CGRect(x: 0.5, y: 0, width: 0.5, height: 0.55)
         }
-        let xs = corners.map(\.x), ys = corners.map(\.y)
-        let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+        let box = StampCutter.bounds(of: corners)
         let margin = max(box.width, box.height) * 0.9
         return box.insetBy(dx: -margin, dy: -margin).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
     }

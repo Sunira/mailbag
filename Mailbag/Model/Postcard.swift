@@ -39,13 +39,20 @@ final class Postcard {
 
     /// The stamp cut from the back, for the Stamps page (see `StampFinder`).
     @Attribute(.externalStorage) var stampImageData: Data?
-    /// Where the stamp sits on the back: four corners, normalized with the origin at
-    /// the top-left (as on screen), flattened x, y, x, y… Empty when unknown, e.g.
-    /// after the back was rotated or cropped.
+    /// Where the stamp sits on the back: the cut-out handles (four corners, or three
+    /// for a triangle), normalized with the origin at the top-left (as on screen),
+    /// flattened x, y, x, y… Empty when unknown, e.g. after the back was rotated or cropped.
     var stampCorners: [Double] = []
     /// True once the back has been searched for a stamp (or the stamp was removed),
     /// so cards aren't searched again every time the Stamps page opens.
     var stampChecked: Bool = false
+    /// `StampShape` raw value: the outline the stamp was cut along.
+    var stampShapeRaw: String = StampShape.rectangle.rawValue
+    /// Quarter turns (clockwise) applied after cutting, so a stamp stuck on sideways stands upright.
+    var stampTurns: Int = 0
+    /// The stamp's outline within its own image for triangles and diamonds
+    /// (normalized, flattened x, y…); empty for rectangles and round stamps.
+    var stampOutlinePoints: [Double] = []
 
     var direction: PostcardDirection {
         get { PostcardDirection(rawValue: directionRaw) ?? .received }

@@ -18,14 +18,17 @@ enum StampFinder {
 
     static func find(in image: UIImage) -> CardTrimmer.Quad? {
         guard let cgImage = ImageProcessing.normalized(image, maxDimension: 1600).cgImage else { return nil }
-        return choose(rectangle: findRectangle(in: cgImage), colourPatch: findColourPatch(in: cgImage))
+        let colours = colourGrid(of: cgImage)
+        return choose(rectangle: findRectangle(in: cgImage, colours: colours), colourPatch: colours.flatMap(colourPatch(in:)))
     }
 
     /// The rectangle, unless the patch of colour around it is clearly bigger: lines
-    /// across a stamp can make Vision outline just one band of it.
+    /// across a stamp can make Vision outline just one band of it. A tilted
+    /// rectangle is kept, since the square patch around it is bigger anyway.
     static func choose(rectangle: CardTrimmer.Quad?, colourPatch: CardTrimmer.Quad?) -> CardTrimmer.Quad? {
         guard let rectangle else { return colourPatch }
-        guard let colourPatch, colourPatch.area > rectangle.area * 1.3,
+        guard tilt(of: rectangle) <= uprightTolerance,
+              let colourPatch, colourPatch.area > rectangle.area * 1.3,
               bounds(of: colourPatch).insetBy(dx: -0.01, dy: -0.01).contains(center(of: rectangle)) else { return rectangle }
         return colourPatch
     }
@@ -48,15 +51,58 @@ enum StampFinder {
 
     // MARK: Rectangles
 
+    /// Degrees a rectangle may be turned and still count as sitting square on the card.
+    static let uprightTolerance: Double = 8
+
     /// Picks the stamp from Vision's rectangles (in whole-image space): the largest
-    /// confident one of a stamp's size that sits square on the card. The back has
-    /// been straightened by then, so a tilted "rectangle" is usually something
-    /// else, like a square found inside a round postmark.
-    static func bestCandidate(_ candidates: [(quad: CardTrimmer.Quad, confidence: Float)], minimumConfidence: Float = 0.5) -> CardTrimmer.Quad? {
+    /// confident one of a stamp's size. Stamps are sometimes stuck on crooked, but a
+    /// tilted "rectangle" is just as often a square found inside a round postmark,
+    /// so a tilted one only counts when it's mostly colour inside (`colourShare`).
+    static func bestCandidate(
+        _ candidates: [(quad: CardTrimmer.Quad, confidence: Float)],
+        minimumConfidence: Float = 0.5,
+        colourShare: (CardTrimmer.Quad) -> Double = { _ in 0 }
+    ) -> CardTrimmer.Quad? {
         candidates
-            .filter { $0.confidence >= minimumConfidence && areaRange.contains($0.quad.area) && tilt(of: $0.quad) <= 8 }
+            .filter { $0.confidence >= minimumConfidence && areaRange.contains($0.quad.area) }
+            .filter { tilt(of: $0.quad) <= uprightTolerance || colourShare($0.quad) >= 0.4 }
             .max { $0.quad.area < $1.quad.area }?
             .quad
+    }
+
+    /// The share of the search grid's cells inside `quad` (Vision space, whole image)
+    /// that are colourful.
+    static func colourShare(of quad: CardTrimmer.Quad, in grid: ColourGrid, region: CGRect = searchRegion) -> Double {
+        let polygon = [quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft]
+        var inside = 0, colourful = 0
+        for y in 0..<grid.height {
+            for x in 0..<grid.width {
+                // Cell centre: grid rows run top-down, Vision's y runs bottom-up.
+                let point = fromRegion(
+                    CGPoint(x: (CGFloat(x) + 0.5) / CGFloat(grid.width), y: 1 - (CGFloat(y) + 0.5) / CGFloat(grid.height)),
+                    region
+                )
+                guard contains(polygon, point) else { continue }
+                inside += 1
+                if grid[x, y] { colourful += 1 }
+            }
+        }
+        return inside == 0 ? 0 : Double(colourful) / Double(inside)
+    }
+
+    /// Even-odd point-in-polygon test.
+    static func contains(_ polygon: [CGPoint], _ point: CGPoint) -> Bool {
+        var isInside = false
+        var j = polygon.count - 1
+        for i in polygon.indices {
+            let a = polygon[i], b = polygon[j]
+            if (a.y > point.y) != (b.y > point.y),
+               point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x {
+                isInside.toggle()
+            }
+            j = i
+        }
+        return isInside
     }
 
     /// How far the quad's top edge is turned from horizontal, in degrees (0–45).
@@ -71,7 +117,7 @@ enum StampFinder {
         CGPoint(x: region.minX + point.x * region.width, y: region.minY + point.y * region.height)
     }
 
-    private static func findRectangle(in cgImage: CGImage) -> CardTrimmer.Quad? {
+    private static func findRectangle(in cgImage: CGImage, colours: ColourGrid?) -> CardTrimmer.Quad? {
         let request = VNDetectRectanglesRequest()
         request.regionOfInterest = searchRegion
         // Stamps can be portrait or landscape: short side / long side from about 1:2 to square.
@@ -92,7 +138,7 @@ enum StampFinder {
              ),
              confidence: observation.confidence)
         }
-        return bestCandidate(candidates)
+        return bestCandidate(candidates) { quad in colours.map { colourShare(of: quad, in: $0) } ?? 0 }
     }
 
     // MARK: Colour
@@ -158,17 +204,9 @@ enum StampFinder {
 
     private static let gridSize = 64
 
-    private static func findColourPatch(in cgImage: CGImage) -> CardTrimmer.Quad? {
-        // The search region in pixels (Core Graphics crops from the top-left).
+    private static func colourPatch(in grid: ColourGrid) -> CardTrimmer.Quad? {
         let region = searchRegion
-        let pixelRect = CGRect(
-            x: region.minX * CGFloat(cgImage.width),
-            y: (1 - region.maxY) * CGFloat(cgImage.height),
-            width: region.width * CGFloat(cgImage.width),
-            height: region.height * CGFloat(cgImage.height)
-        ).integral
-        guard let cropped = cgImage.cropping(to: pixelRect), let grid = colourGrid(of: cropped),
-              let grown = largestPatch(in: grid.dilated()) else { return nil }
+        guard let grown = largestPatch(in: grid.dilated()) else { return nil }
         // Undo the one-cell growth on each side.
         let patch = (x: grown.x + 1, y: grown.y + 1, width: max(1, grown.width - 2), height: max(1, grown.height - 2))
 
@@ -186,9 +224,22 @@ enum StampFinder {
         return areaRange.contains(quad.area) ? quad : nil
     }
 
+    /// The search region's colour grid.
+    private static func colourGrid(of cgImage: CGImage) -> ColourGrid? {
+        // The search region in pixels (Core Graphics crops from the top-left).
+        let region = searchRegion
+        let pixelRect = CGRect(
+            x: region.minX * CGFloat(cgImage.width),
+            y: (1 - region.maxY) * CGFloat(cgImage.height),
+            width: region.width * CGFloat(cgImage.width),
+            height: region.height * CGFloat(cgImage.height)
+        ).integral
+        return cgImage.cropping(to: pixelRect).flatMap(saturationGrid(of:))
+    }
+
     /// Shrinks the image to a small grid and marks the saturated cells. Cancellation
     /// lines and handwriting are dark grey or ink, so they mostly stay unmarked.
-    private static func colourGrid(of image: CGImage) -> ColourGrid? {
+    private static func saturationGrid(of image: CGImage) -> ColourGrid? {
         let size = gridSize
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
