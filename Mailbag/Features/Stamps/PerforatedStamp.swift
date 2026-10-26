@@ -113,16 +113,16 @@ struct PerforatedStamp: View {
     }
 }
 
-/// Loads a card's stamp image off the main actor whenever it changes.
+/// Loads a stamp's image off the main actor whenever it changes.
 struct StampImage: View {
-    let postcard: Postcard
+    let stamp: Stamp
     var width: CGFloat
     @State private var image: UIImage?
 
     var body: some View {
-        PerforatedStamp(image: image, outline: postcard.stampOutline, width: width)
-            .task(id: postcard.stampImageData) {
-                let data = postcard.stampImageData
+        PerforatedStamp(image: image, outline: stamp.outline, width: width)
+            .task(id: stamp.imageData) {
+                let data = stamp.imageData
                 image = await Task.detached(priority: .userInitiated) {
                     data.flatMap(UIImage.init(data:))
                 }.value

@@ -1,84 +1,118 @@
 import SwiftUI
+import SwiftData
 
-/// The stamp cut from a card's back: finding it, replacing it and removing it.
-extension Postcard {
-    var hasStamp: Bool { stampImageData != nil }
-
-    var stampShape: StampShape {
-        get { StampShape(rawValue: stampShapeRaw) ?? .rectangle }
-        set { stampShapeRaw = newValue.rawValue }
+extension Stamp {
+    var shape: StampShape {
+        get { StampShape(rawValue: shapeRaw) ?? .rectangle }
+        set { shapeRaw = newValue.rawValue }
     }
 
     /// Where the cut-out handles sat on the back (top-left origin), if known.
-    var stampScreenCorners: [CGPoint]? {
-        get { StampCorners.points(from: stampCorners) }
-        set { stampCorners = newValue.map(StampCorners.flattened) ?? [] }
+    var screenCorners: [CGPoint]? {
+        get { StampCorners.points(from: corners) }
+        set { corners = newValue.map(StampCorners.flattened) ?? [] }
     }
 
     /// How the kept stamp is outlined on the page.
-    var stampOutline: StampOutline {
-        switch stampShape {
+    var outline: StampOutline {
+        switch shape {
         case .rectangle: .rectangle
         case .round: .oval
-        case .triangle, .diamond: StampCorners.points(from: stampOutlinePoints).map(StampOutline.polygon) ?? .rectangle
+        case .triangle, .diamond: StampCorners.points(from: outlinePoints).map(StampOutline.polygon) ?? .rectangle
         }
     }
 
-    /// Searches the back for a stamp and keeps it if one turns up. Runs once per
-    /// card; a removed stamp or a back without one isn't searched again.
-    /// - Parameter back: the back image when it's already in memory (just scanned).
+    /// Replaces this stamp with one cut by hand on the cut-out screen.
     @MainActor
-    func findStamp(in back: UIImage? = nil) async {
-        guard !stampChecked else { return }
-        let data = back == nil ? backImageData : nil
-        let found = await Task.detached(priority: .utility) { () -> (Data, [CGPoint])? in
-            guard let image = back ?? data.flatMap(UIImage.init(data:)),
-                  let quad = StampFinder.find(in: image),
-                  let stamp = StampFinder.stampImage(from: image, quad: quad),
-                  let stampData = stamp.jpegData(compressionQuality: 0.85) else { return nil }
-            return (stampData, CropGeometry.screenCorners(from: quad))
-        }.value
-        // The card may have been searched (or its stamp cut by hand) meanwhile.
-        guard !stampChecked else { return }
-        stampChecked = true
-        if let found {
-            stampImageData = found.0
-            stampScreenCorners = found.1
-            stampShape = .rectangle
-            stampTurns = 0
-            stampOutlinePoints = []
+    func update(with cut: StampCutter.Cut, shape: StampShape, corners: [CGPoint]?, quarterTurns: Int) async {
+        guard let data = await Self.encoded(cut, shape: shape) else { return }
+        imageData = data
+        apply(cut, shape: shape, corners: corners, quarterTurns: quarterTurns)
+        try? modelContext?.save()
+    }
+
+    fileprivate func apply(_ cut: StampCutter.Cut, shape: StampShape, corners: [CGPoint]?, quarterTurns: Int) {
+        self.screenCorners = corners
+        self.shape = shape
+        self.turns = quarterTurns
+        if case .polygon(let points) = cut.outline {
+            outlinePoints = StampCorners.flattened(points)
+        } else {
+            outlinePoints = []
         }
     }
 
-    /// Uses a stamp cut by hand on the cut-out screen.
-    @MainActor
-    func setStamp(_ cut: StampCutter.Cut, shape: StampShape, corners: [CGPoint]?, quarterTurns: Int) async {
+    /// Only shaped stamps need transparency around them.
+    fileprivate static func encoded(_ cut: StampCutter.Cut, shape: StampShape) async -> Data? {
         let image = cut.image
-        let data = await Task.detached(priority: .userInitiated) {
-            // Only shaped stamps need transparency around them.
+        return await Task.detached(priority: .userInitiated) {
             shape == .rectangle ? image.jpegData(compressionQuality: 0.85) : image.pngData()
         }.value
-        guard let data else { return }
-        stampImageData = data
-        stampScreenCorners = corners
-        stampShape = shape
-        stampTurns = quarterTurns
-        if case .polygon(let points) = cut.outline {
-            stampOutlinePoints = StampCorners.flattened(points)
-        } else {
-            stampOutlinePoints = []
-        }
-        stampChecked = true
+    }
+}
+
+/// A card's stamps: finding them, adding one by hand and removing them.
+extension Postcard {
+    /// The card's stamps, left to right.
+    var sortedStamps: [Stamp] {
+        (stamps ?? []).sorted { ($0.order, $0.createdAt) < ($1.order, $1.createdAt) }
     }
 
-    /// Takes the stamp off the Stamps page. It stays off: the back isn't searched again.
+    var hasStamps: Bool { !(stamps ?? []).isEmpty }
+
+    /// Searches the back for stamps and keeps every one it finds. Runs once per
+    /// card; a card whose stamps were removed isn't searched again.
+    /// - Parameter back: the back image when it's already in memory (just scanned).
     @MainActor
-    func removeStamp() {
-        stampImageData = nil
-        stampCorners = []
-        stampOutlinePoints = []
-        stampTurns = 0
-        stampChecked = true
+    func findStamps(in back: UIImage? = nil) async {
+        guard !stampsSearched else { return }
+        let data = back == nil ? backImageData : nil
+        let found = await Task.detached(priority: .utility) { () -> [(Data, [CGPoint])] in
+            guard let image = back ?? data.flatMap(UIImage.init(data:)) else { return [] }
+            return StampFinder.findAll(in: image).compactMap { quad in
+                guard let stamp = StampFinder.stampImage(from: image, quad: quad),
+                      let stampData = stamp.jpegData(compressionQuality: 0.85) else { return nil }
+                return (stampData, CropGeometry.screenCorners(from: quad))
+            }
+        }.value
+        // The card may have been searched (or a stamp cut by hand) meanwhile.
+        guard !stampsSearched else { return }
+        stampsSearched = true
+        for (index, (stampData, corners)) in found.enumerated() {
+            let stamp = Stamp(imageData: stampData, order: index)
+            stamp.screenCorners = corners
+            attach(stamp)
+        }
+        try? modelContext?.save()
+    }
+
+    /// Adds a stamp cut by hand on the cut-out screen.
+    @MainActor
+    func addStamp(_ cut: StampCutter.Cut, shape: StampShape, corners: [CGPoint]?, quarterTurns: Int) async {
+        guard let data = await Stamp.encoded(cut, shape: shape) else { return }
+        let stamp = Stamp(imageData: data, order: (sortedStamps.last?.order ?? -1) + 1)
+        stamp.apply(cut, shape: shape, corners: corners, quarterTurns: quarterTurns)
+        attach(stamp)
+        stampsSearched = true
+        try? modelContext?.save()
+    }
+
+    /// Takes a stamp off the card and the Stamps page.
+    @MainActor
+    func removeStamp(_ stamp: Stamp) {
+        stamps?.removeAll { $0 === stamp }
+        let context = modelContext
+        context?.delete(stamp)
+        stampsSearched = true
+        try? context?.save()
+    }
+
+    @MainActor
+    private func attach(_ stamp: Stamp) {
+        modelContext?.insert(stamp)
+        stamp.postcard = self
+        if stamps == nil { stamps = [] }
+        if !(stamps ?? []).contains(where: { $0 === stamp }) { stamps?.append(stamp) }
     }
 }
 
@@ -94,13 +128,14 @@ enum StampCorners {
         return stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: values[$0 + 1]) }
     }
 
+    /// Where stamps usually are: the top-right of the back (normalized, top-left origin).
+    static let stampCorner = CGRect(x: 0.45, y: 0, width: 0.55, height: 0.6)
+
     /// The part of the back the cut-out screen shows: the stamp with room around it
     /// to adjust, or the top-right corner when there's no stamp yet. Normalized,
     /// top-left origin.
     static func window(around corners: [CGPoint]?) -> CGRect {
-        guard let corners, !corners.isEmpty else {
-            return CGRect(x: 0.5, y: 0, width: 0.5, height: 0.55)
-        }
+        guard let corners, !corners.isEmpty else { return stampCorner }
         let box = StampCutter.bounds(of: corners)
         let margin = max(box.width, box.height) * 0.9
         return box.insetBy(dx: -margin, dy: -margin).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -114,6 +149,13 @@ enum StampCorners {
     /// Corners inside `window` → corners in the whole back.
     static func fromWindow(_ corners: [CGPoint], _ window: CGRect) -> [CGPoint] {
         corners.map { CGPoint(x: window.minX + $0.x * window.width, y: window.minY + $0.y * window.height) }
+    }
+
+    /// Whether two outlines (normalized points) cover the same spot: either one's
+    /// centre falls inside the other's box.
+    static func overlap(_ a: [CGPoint], _ b: [CGPoint]) -> Bool {
+        let boxA = StampCutter.bounds(of: a), boxB = StampCutter.bounds(of: b)
+        return boxA.contains(CGPoint(x: boxB.midX, y: boxB.midY)) || boxB.contains(CGPoint(x: boxA.midX, y: boxA.midY))
     }
 
     /// Where a stamp most likely is when nothing was found: inset in the top-right

@@ -11,15 +11,23 @@ struct StampFinderTests {
         )
     }
 
-    @Test("Picks the largest stamp-sized rectangle and skips specks, big boxes and unsure ones")
-    func bestCandidate() {
+    @Test("Picks stamp-sized rectangles and skips specks, big boxes, unsure ones and inner frames")
+    func bestCandidates() {
         let speck = box(x: 0.9, y: 0.9, width: 0.03, height: 0.03)
         let inner = box(x: 0.8, y: 0.7, width: 0.06, height: 0.1)
         let stamp = box(x: 0.78, y: 0.66, width: 0.12, height: 0.24)
         let printedBox = box(x: 0.5, y: 0.4, width: 0.5, height: 0.5)
-        #expect(StampFinder.bestCandidate([(speck, 0.9), (inner, 0.9), (stamp, 0.8), (printedBox, 0.9)]) == stamp)
-        #expect(StampFinder.bestCandidate([(stamp, 0.2)]) == nil)
-        #expect(StampFinder.bestCandidate([]) == nil)
+        #expect(StampFinder.bestCandidates([(speck, 0.9), (inner, 0.9), (stamp, 0.8), (printedBox, 0.9)]) == [stamp])
+        #expect(StampFinder.bestCandidates([(stamp, 0.2)]).isEmpty)
+        #expect(StampFinder.bestCandidates([]).isEmpty)
+    }
+
+    @Test("Keeps several stamps side by side, up to four")
+    func severalStamps() {
+        let stamps = (0..<5).map { box(x: 0.5 + CGFloat($0) * 0.1, y: 0.75, width: 0.08, height: 0.15) }
+        #expect(StampFinder.bestCandidates(stamps.map { ($0, 0.9) }, colourShare: { _ in 0.8 }).count == 4)
+        // Plain rectangles (a postmark's outline, say) only count as the first pick.
+        #expect(StampFinder.bestCandidates(stamps.map { ($0, 0.9) }).count == 1)
     }
 
     @Test("A rectangle turned on the card isn't taken for a stamp")
@@ -30,9 +38,9 @@ struct StampFinderTests {
         )
         #expect(StampFinder.tilt(of: turned) > 8)
         #expect(StampFinder.tilt(of: box(x: 0.8, y: 0.7, width: 0.1, height: 0.2)) < 0.001)
-        #expect(StampFinder.bestCandidate([(turned, 0.9)]) == nil)
+        #expect(StampFinder.bestCandidates([(turned, 0.9)]).isEmpty)
         // …unless it's colourful inside, like a stamp stuck on crooked.
-        #expect(StampFinder.bestCandidate([(turned, 0.9)], colourShare: { _ in 0.8 }) == turned)
+        #expect(StampFinder.bestCandidates([(turned, 0.9)], colourShare: { _ in 0.8 }) == [turned])
     }
 
     @Test("Colour share counts only the cells inside the quad")
@@ -66,15 +74,23 @@ struct StampFinderTests {
         #expect(StampFinder.largestPatch(in: split.dilated(), minimumShare: 0.1)?.height == 5)
     }
 
-    @Test("A bigger patch of colour around the rectangle wins; an unrelated one doesn't")
-    func choose() {
+    @Test("A patch round one band of a stamp replaces it; a patch elsewhere is another stamp")
+    func merge() {
         let band = box(x: 0.82, y: 0.84, width: 0.12, height: 0.08)
         let whole = box(x: 0.82, y: 0.7, width: 0.12, height: 0.225)
-        let elsewhere = box(x: 0.5, y: 0.45, width: 0.2, height: 0.2)
-        #expect(StampFinder.choose(rectangle: band, colourPatch: whole) == whole)
-        #expect(StampFinder.choose(rectangle: band, colourPatch: elsewhere) == band)
-        #expect(StampFinder.choose(rectangle: whole, colourPatch: band) == whole)
-        #expect(StampFinder.choose(rectangle: nil, colourPatch: band) == band)
+        let elsewhere = box(x: 0.5, y: 0.45, width: 0.1, height: 0.15)
+        #expect(StampFinder.merge(rectangles: [band], patches: [whole]) == [whole])
+        #expect(StampFinder.merge(rectangles: [band], patches: [elsewhere]) == [elsewhere, band])  // left to right
+        #expect(StampFinder.merge(rectangles: [whole], patches: [band]) == [whole])
+        #expect(StampFinder.merge(rectangles: [], patches: [band]) == [band])
+    }
+
+    @Test("A patch spanning two stamps side by side doesn't merge them")
+    func mergeKeepsNeighbours() {
+        let left = box(x: 0.7, y: 0.75, width: 0.1, height: 0.15)
+        let right = box(x: 0.82, y: 0.75, width: 0.1, height: 0.15)
+        let both = box(x: 0.7, y: 0.75, width: 0.22, height: 0.15)
+        #expect(StampFinder.merge(rectangles: [right, left], patches: [both]) == [left, right])
     }
 
     @Test("Points inside the search region map back to the whole card")
@@ -114,9 +130,9 @@ struct StampFinderTests {
         #expect(StampFinder.largestPatch(in: grid(["....", "...."])) == nil)
     }
 
-    /// A plain back with a message, a postmark and a blue stamp in the top-right corner,
+    /// A plain back with a message, a postmark and blue stamps in the top-right corner,
     /// optionally stuck on crooked by `degrees`.
-    private func drawnBack(stamp: CGRect?, degrees: CGFloat = 0) -> UIImage {
+    private func drawnBack(stamps: [CGRect], degrees: CGFloat = 0) -> UIImage {
         let size = CGSize(width: 1500, height: 1000)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
@@ -132,7 +148,7 @@ struct StampFinderTests {
             postmark.lineWidth = 5
             UIColor.darkGray.setStroke()
             postmark.stroke()
-            if let stamp {
+            for stamp in stamps {
                 let cg = context.cgContext
                 cg.saveGState()
                 cg.translateBy(x: stamp.midX, y: stamp.midY)
@@ -150,7 +166,7 @@ struct StampFinderTests {
     @Test("Finds a stamp drawn in the top-right corner of a back")
     func findsDrawnStamp() throws {
         let stamp = CGRect(x: 1180, y: 80, width: 200, height: 250)
-        let quad = try #require(StampFinder.find(in: drawnBack(stamp: stamp)))
+        let quad = try #require(StampFinder.findAll(in: drawnBack(stamps: [stamp])).first)
         let corners = CropGeometry.screenCorners(from: quad)
         let xs = corners.map(\.x), ys = corners.map(\.y)
         // Within a couple of percent of the drawn stamp's edges.
@@ -163,7 +179,7 @@ struct StampFinderTests {
     @Test("Finds a stamp stuck on crooked")
     func findsCrookedStamp() throws {
         let stamp = CGRect(x: 1150, y: 90, width: 200, height: 250)
-        let quad = try #require(StampFinder.find(in: drawnBack(stamp: stamp, degrees: 20)))
+        let quad = try #require(StampFinder.findAll(in: drawnBack(stamps: [stamp], degrees: 20)).first)
         #expect(StampFinder.tilt(of: quad) > 12)
         let corners = CropGeometry.screenCorners(from: quad)
         let center = CGPoint(x: corners.map(\.x).reduce(0, +) / 4, y: corners.map(\.y).reduce(0, +) / 4)
@@ -172,7 +188,20 @@ struct StampFinderTests {
 
     @Test("A back without a stamp gives nothing")
     func noStamp() {
-        #expect(StampFinder.find(in: drawnBack(stamp: nil)) == nil)
+        #expect(StampFinder.findAll(in: drawnBack(stamps: [])).isEmpty)
+    }
+
+    @Test("Finds two stamps side by side, left to right")
+    func findsTwoStamps() {
+        let left = CGRect(x: 1150, y: 80, width: 140, height: 180)
+        let right = CGRect(x: 1320, y: 80, width: 140, height: 180)
+        let found = StampFinder.findAll(in: drawnBack(stamps: [left, right]))
+        #expect(found.count == 2)
+        let centers = found.map { quad in CropGeometry.screenCorners(from: quad).map(\.x).reduce(0, +) / 4 }
+        if centers.count == 2 {
+            #expect(abs(centers[0] - left.midX / 1500) < 0.03)
+            #expect(abs(centers[1] - right.midX / 1500) < 0.03)
+        }
     }
 }
 
@@ -189,7 +218,7 @@ struct StampCornersTests {
     func window() {
         let window = StampCorners.window(around: corners)
         #expect(window.minX < 0.8 && window.maxX <= 1 && window.minY >= 0 && window.maxY > 0.35)
-        #expect(StampCorners.window(around: nil) == CGRect(x: 0.5, y: 0, width: 0.5, height: 0.55))
+        #expect(StampCorners.window(around: nil) == StampCorners.stampCorner)
     }
 
     @Test("Corners map into the window and back")

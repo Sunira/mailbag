@@ -133,9 +133,9 @@ struct CollectionView: View {
         postcards.filter { page.includes($0) && matchesSearch($0) }
     }
 
-    /// Cards with a stamp, newest first, for the Stamps page.
-    private var stampedPostcards: [Postcard] {
-        postcards.filter { $0.hasStamp && matchesSearch($0) }
+    /// Every stamp, newest card first, for the Stamps page.
+    private var stamps: [Stamp] {
+        postcards.filter(matchesSearch).flatMap(\.sortedStamps)
     }
 
     private func matchesSearch(_ card: Postcard) -> Bool {
@@ -147,12 +147,12 @@ struct CollectionView: View {
 
     /// Cards saved before stamps were kept (or whose search never ran) get searched once.
     private func findMissingStamps() async {
-        let cards = postcards.filter { !$0.stampChecked && $0.backImageData != nil }
+        let cards = postcards.filter { !$0.stampsSearched && $0.backImageData != nil }
         guard !cards.isEmpty else { return }
         isFindingStamps = true
         for card in cards {
             guard !Task.isCancelled else { break }
-            await card.findStamp()
+            await card.findStamps()
         }
         isFindingStamps = false
     }
@@ -178,7 +178,7 @@ struct CollectionView: View {
                                         .padding(.top, 20)
                                 }
                             } else {
-                                StampsPage(postcards: stampedPostcards, isSearching: !searchText.isEmpty, isLooking: isFindingStamps)
+                                StampsPage(stamps: stamps, isSearching: !searchText.isEmpty, isLooking: isFindingStamps)
                             }
                         }
                         .onScrollGeometryChange(for: CGFloat.self) { geometry in

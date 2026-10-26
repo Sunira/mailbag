@@ -46,8 +46,8 @@ enum StampShelf {
 /// The Mailbag's fourth page: stamps cut from the backs of every card, loose on the
 /// paper like the postcards, by date or by country.
 struct StampsPage: View {
-    /// Every card with a stamp, newest first, already matched against search.
-    let postcards: [Postcard]
+    /// Every stamp, newest card first, already matched against search.
+    let stamps: [Stamp]
     let isSearching: Bool
     /// True while saved cards are still being searched for stamps.
     let isLooking: Bool
@@ -67,12 +67,12 @@ struct StampsPage: View {
             }
             .padding(.horizontal, 24)
 
-            if postcards.isEmpty {
+            if stamps.isEmpty {
                 empty
             } else if order == .date {
-                grid(Array(postcards.indices))
+                grid(Array(stamps.indices))
             } else {
-                ForEach(StampShelf.byCountry(postcards.map(\.country)), id: \.country) { group in
+                ForEach(StampShelf.byCountry(stamps.map { $0.postcard?.country ?? "" }), id: \.country) { group in
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(group.country.isEmpty ? "Somewhere" : group.country)
@@ -95,27 +95,29 @@ struct StampsPage: View {
     }
 
     private var countLabel: String {
-        switch postcards.count {
+        switch stamps.count {
         case 0: isLooking ? "Looking for stamps…" : "No stamps yet"
         case 1: "1 stamp"
-        default: "\(postcards.count) stamps"
+        default: "\(stamps.count) stamps"
         }
     }
 
     private func grid(_ indices: [Int]) -> some View {
         LazyVGrid(columns: columns, spacing: 22) {
             ForEach(indices, id: \.self) { index in
-                let postcard = postcards[index]
-                NavigationLink(value: postcard) {
-                    StampTile(postcard: postcard, tilt: Self.tilts[index % Self.tilts.count], showsCountry: order == .date)
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button("Adjust the stamp", systemImage: "crop") {
-                        Task { cutout = await StampCutout.make(for: postcard) }
+                let stamp = stamps[index]
+                if let postcard = stamp.postcard {
+                    NavigationLink(value: postcard) {
+                        StampTile(stamp: stamp, postcard: postcard, tilt: Self.tilts[index % Self.tilts.count], showsCountry: order == .date)
                     }
-                    Button("Remove stamp", systemImage: "trash", role: .destructive) {
-                        withAnimation(.snappy) { postcard.removeStamp() }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Adjust the stamp", systemImage: "crop") {
+                            Task { cutout = await StampCutout.make(for: postcard, stamp: stamp) }
+                        }
+                        Button("Remove stamp", systemImage: "trash", role: .destructive) {
+                            withAnimation(.snappy) { postcard.removeStamp(stamp) }
+                        }
                     }
                 }
             }
@@ -142,13 +144,14 @@ struct StampsPage: View {
 }
 
 private struct StampTile: View {
+    let stamp: Stamp
     let postcard: Postcard
     let tilt: Double
     let showsCountry: Bool
 
     var body: some View {
         VStack(spacing: 8) {
-            StampImage(postcard: postcard, width: 92)
+            StampImage(stamp: stamp, width: 92)
                 .rotationEffect(.degrees(tilt))
                 .frame(maxWidth: .infinity)
             VStack(spacing: 1) {

@@ -10,7 +10,7 @@ struct MailbagApp: App {
                 .preferredColorScheme(.light)
                 .tint(Palette.airmailBlue)
         }
-        .modelContainer(for: Postcard.self)
+        .modelContainer(for: [Postcard.self, Stamp.self])
     }
 }
 
