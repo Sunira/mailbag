@@ -21,6 +21,7 @@ struct PostcardDetailView: View {
     @State private var zoomSide: PostcardSide?
     @State private var copiedID = false
     @State private var sharing: SharedImages?
+    @State private var stampCutout: StampCutout?
 
     /// The title runs below the 34pt display size so the card itself stays the focus.
     private static let titleScale: CGFloat = 22.0 / 34.0
@@ -60,6 +61,10 @@ struct PostcardDetailView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.top, 24)
+
+                    stampCard
+                        .padding(.horizontal, 24)
+                        .padding(.top, 20)
                 }
 
                 if !postcard.message.isEmpty {
@@ -102,6 +107,7 @@ struct PostcardDetailView: View {
                 moreMenu
             }
         }
+        .stampCutout($stampCutout)
         .sheet(item: $sharing) { share in
             ActivitySheet(items: share.images)
                 .presentationDetents([.medium, .large])
@@ -244,6 +250,55 @@ struct PostcardDetailView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The stamp cut from the back, with Adjust and Remove; or a way to cut one out
+    /// when none was found.
+    private var stampCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MonoLabel("The stamp")
+            HStack(spacing: 20) {
+                if postcard.hasStamp {
+                    StampImage(postcard: postcard, width: 112)
+                        .rotationEffect(.degrees(-3))
+                        .accessibilityLabel("Stamp from the back of the card")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Kept on the Stamps page.")
+                            .mailbagFont(.handwriting)
+                            .foregroundStyle(Palette.inkMuted)
+                        Button("Adjust") { openStampCutout() }
+                            .buttonStyle(OutlineButtonStyle())
+                            .padding(.top, 6)
+                        Button("Remove stamp", role: .destructive) {
+                            withAnimation(.snappy) { postcard.removeStamp() }
+                        }
+                        .mailbagFont(.label)
+                        .foregroundStyle(Palette.airmailRed)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(postcard.stampChecked ? "No stamp found on the back." : "Looking for the stamp…")
+                            .mailbagFont(.handwriting)
+                            .foregroundStyle(Palette.inkMuted)
+                        Button {
+                            openStampCutout()
+                        } label: {
+                            Label("Cut out the stamp", systemImage: "scissors")
+                        }
+                        .buttonStyle(OutlineButtonStyle())
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .cardBox()
+        }
+    }
+
+    private func openStampCutout() {
+        Task { stampCutout = await StampCutout.make(for: postcard) }
     }
 
     private var messageCard: some View {

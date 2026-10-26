@@ -48,6 +48,6 @@ The design lives on a Claude design canvas the owner can open; you can't, so the
 2. ~~Replace the VisionKit document camera with a custom viewfinder~~ Done (2026-10-22): `Features/Scan/DocumentScanner.swift` + `Services/CameraSession.swift`, manual shutter only, Photo/Color picker.
 3. Dark palette built from Night `#141B2E`.
 4. iCloud sync via CloudKit.
-5. Stamp close-ups cropped from the back scan.
+5. ~~Stamp close-ups cropped from the back scan~~ Done (2026-10-26): Stamps page + `Features/Stamps/`, `Services/StampFinder.swift`.
 
 Ask before changing the look of anything in the design spec above.

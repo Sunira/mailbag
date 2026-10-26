@@ -16,9 +16,13 @@ SwiftUI + SwiftData, built for the iOS 27 SDK (Xcode 27, Swift 6 language mode).
 
 ### Your mailbag
 
-The home screen is the collection, split into **Received**, **Sent** (arrived) and **Travelling** (sent, not arrived yet). Swipe between the pages or tap a pill. Cards sit slightly tilted, like they're on a table, and the masthead shrinks into a slim bar as you scroll. Search matches country names and IDs, and each card's context menu has Edit, Rotate, Move to and Delete.
+The home screen is the collection, split into **Received**, **Sent** (arrived) and **Travelling** (sent, not arrived yet), plus a **Stamps** page. Swipe between the pages or tap a pill. Cards sit slightly tilted, like they're on a table, and the masthead shrinks into a slim bar as you scroll. Search matches country names and IDs, and each card's context menu has Edit, Rotate, Move to and Delete.
 
 A received card that hasn't been registered on Postcrossing yet wears a red **Unregistered** ink stamp, so the ones that need attention stand out.
+
+### Stamps
+
+Every card's stamp is cut from the back when you save it and kept on the **Stamps** page, with a perforated edge, by date or by country. Cards saved before stamps were kept are searched the first time the app opens. Each card's page shows its stamp with **Adjust** (drag the corners onto the stamp's edge) and **Remove stamp**, or **Cut out the stamp** when none was found. Tap a stamp to open its card.
 
 ### Scanning
 
@@ -100,6 +104,7 @@ xcodebuild -project Mailbag.xcodeproj -scheme Mailbag \
 | 3 · Review | `Features/Review/ReviewView.swift` + `ReviewDraft.swift` |
 | 4 · Postcard | `Features/Detail/PostcardDetailView.swift`, `RegisterWebView.swift` |
 | Countries | `Features/Countries/` |
+| Stamps | `Features/Stamps/` + `Services/StampFinder.swift` |
 | Type & color | `Theme/Theme.swift`, `Theme/Components.swift` |
 
 ## Decisions worth knowing
@@ -110,6 +115,7 @@ xcodebuild -project Mailbag.xcodeproj -scheme Mailbag \
 - **Photos saving** uses two permission levels. Add-only access is the default and the lighter prompt. Full access is requested only if the user turns on "Keep them in a Mailbag album", because add-only access can't create or fill albums. With limited access, scans still save, just without the album.
 - **Fonts** (Fraunces, Instrument Sans, DM Mono, all under the OFL) are bundled and built through Core Text with explicit variation axes. Fraunces' default instance is 9pt Black, and `Font.custom` can't set its Soft/Wonk axes. Optical size tracks point size, and every style scales with Dynamic Type.
 - **SwiftData model** gives every property a default, so turning on CloudKit sync later is a one-line `ModelConfiguration` change.
+- **Stamps** are found by `StampFinder` in the top-right of the back: Vision's rectangle detection first (upright rectangles of a stamp's size only, so squares inside round postmarks don't count), then the largest patch of colour, which wins when it's clearly bigger, since cancellation lines can make Vision outline just one band of a stamp. The stamp is saved as a small separate image with its corners on the back, so Adjust starts where it was cut.
 - **The countries map** draws Natural Earth's 1:110m country outlines (public domain). `Resources/WorldMap.json` holds them already projected to Equal Earth, keyed by ISO country code; countries too small for that scale are single dots. Typed country names are matched to codes in `Model/Countries.swift`.
 - **Light mode only** for now (`.preferredColorScheme(.light)`); the palette is drawn on paper.
 - **Deployment target is iOS 27.0.** Nothing newer than iOS 17 APIs is used, so you can lower it in `project.yml` to reach more phones.
@@ -118,4 +124,3 @@ xcodebuild -project Mailbag.xcodeproj -scheme Mailbag \
 
 1. A dark palette (the design's Night `#141B2E` is the starting point)
 2. iCloud sync via CloudKit
-3. Stamp close-ups: crop the stamp region from the back scan

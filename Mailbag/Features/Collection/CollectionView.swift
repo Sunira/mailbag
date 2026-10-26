@@ -51,6 +51,23 @@ enum CollectionFilter: String, CaseIterable, Hashable {
     }
 }
 
+/// The Mailbag's pages: the three card groups, then the stamps cut from their backs.
+enum MailbagPage: String, CaseIterable, Hashable {
+    case received, sent, travelling, stamps
+
+    var title: String { rawValue.capitalized }
+
+    /// The card group this page shows; nil for the Stamps page.
+    var filter: CollectionFilter? {
+        switch self {
+        case .received: .received
+        case .sent: .sent
+        case .travelling: .travelling
+        case .stamps: nil
+        }
+    }
+}
+
 /// "Move to" menu items for a postcard, shared by the grid's context menu and the Postcard screen.
 struct MoveToGroupMenuItems: View {
     let postcard: Postcard
@@ -73,7 +90,9 @@ struct CollectionView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Postcard.date, order: .reverse) private var postcards: [Postcard]
 
-    @State private var filter: CollectionFilter = .received
+    @State private var page: MailbagPage = .received
+    /// True while saved cards are being searched for stamps they don't have yet.
+    @State private var isFindingStamps = false
     @State private var isSearching = false
     @State private var searchText = ""
 
@@ -90,7 +109,7 @@ struct CollectionView: View {
     @State private var showMapAfterReview = false
 
     // Collapsing header: how far each page is scrolled, and the label's natural height.
-    @State private var scrollOffsets: [CollectionFilter: CGFloat] = [:]
+    @State private var scrollOffsets: [MailbagPage: CGFloat] = [:]
     @State private var eyebrowHeight: CGFloat = 16
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -99,7 +118,7 @@ struct CollectionView: View {
 
     /// 0 = full header, 1 = slim bar. Follows whichever page is showing.
     private var collapse: CGFloat {
-        min(1, max(0, (scrollOffsets[filter] ?? 0) / Self.collapseDistance))
+        min(1, max(0, (scrollOffsets[page] ?? 0) / Self.collapseDistance))
     }
 
     private func lerp(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * collapse }
@@ -111,12 +130,31 @@ struct CollectionView: View {
     private static let tilts: [Double] = [-1.5, 1.2, 0.8, -1, 1.6, -0.6]
 
     private func postcards(on page: CollectionFilter) -> [Postcard] {
+        postcards.filter { page.includes($0) && matchesSearch($0) }
+    }
+
+    /// Cards with a stamp, newest first, for the Stamps page.
+    private var stampedPostcards: [Postcard] {
+        postcards.filter { $0.hasStamp && matchesSearch($0) }
+    }
+
+    private func matchesSearch(_ card: Postcard) -> Bool {
         let query = searchText.trimmingCharacters(in: .whitespaces)
-        return postcards.filter { card in
-            page.includes(card) && (query.isEmpty
-                || card.country.localizedCaseInsensitiveContains(query)
-                || card.postcrossingID.localizedCaseInsensitiveContains(query))
+        return query.isEmpty
+            || card.country.localizedCaseInsensitiveContains(query)
+            || card.postcrossingID.localizedCaseInsensitiveContains(query)
+    }
+
+    /// Cards saved before stamps were kept (or whose search never ran) get searched once.
+    private func findMissingStamps() async {
+        let cards = postcards.filter { !$0.stampChecked && $0.backImageData != nil }
+        guard !cards.isEmpty else { return }
+        isFindingStamps = true
+        for card in cards {
+            guard !Task.isCancelled else { break }
+            await card.findStamp()
         }
+        isFindingStamps = false
     }
 
     var body: some View {
@@ -125,22 +163,22 @@ struct CollectionView: View {
                 AirmailStripe().frame(height: 8)
                 header
                 if isSearching { searchField }
-                // Tapping a pill slides to its page; swiping between pages moves the pill.
-                PillPicker(options: CollectionFilter.allCases, selection: $filter.animation(.snappy)) { $0.title }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
+                pills
                 Divider().overlay(Palette.hairline)
 
-                TabView(selection: $filter) {
-                    ForEach(CollectionFilter.allCases, id: \.self) { page in
+                TabView(selection: $page) {
+                    ForEach(MailbagPage.allCases, id: \.self) { page in
                         ScrollView {
-                            let cards = postcards(on: page)
-                            if cards.isEmpty {
-                                emptyState(for: page)
+                            if let filter = page.filter {
+                                let cards = postcards(on: filter)
+                                if cards.isEmpty {
+                                    emptyState(for: filter)
+                                } else {
+                                    grid(cards)
+                                        .padding(.top, 20)
+                                }
                             } else {
-                                grid(cards)
-                                    .padding(.top, 20)
+                                StampsPage(postcards: stampedPostcards, isSearching: !searchText.isEmpty, isLooking: isFindingStamps)
                             }
                         }
                         .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -184,6 +222,7 @@ struct CollectionView: View {
         .sheet(isPresented: $showingSettings) {
             SettingsView()
         }
+        .task(id: postcards.count) { await findMissingStamps() }
         .photosPicker(isPresented: $isImporting, selection: $importItems, maxSelectionCount: 2, matching: .images)
         .onChange(of: importItems) { _, items in
             guard !items.isEmpty else { return }
@@ -240,6 +279,22 @@ struct CollectionView: View {
         .padding(.bottom, lerp(12, 4))
     }
 
+
+    /// Tapping a pill slides to its page; swiping between pages moves the pill.
+    /// Four pills don't fit across a phone, so the row scrolls to keep the current one in view.
+    private var pills: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                PillPicker(options: MailbagPage.allCases, selection: $page.animation(.snappy)) { $0.title }
+                    .padding(.horizontal, 24)
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .onChange(of: page) { _, newPage in
+                withAnimation(.snappy) { proxy.scrollTo(newPage, anchor: .center) }
+            }
+        }
+    }
 
     private var searchField: some View {
         TextField("Country or postcard ID", text: $searchText)

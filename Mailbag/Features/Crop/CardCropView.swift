@@ -2,16 +2,32 @@ import SwiftUI
 
 /// What to crop: one side of a card, starting from this image.
 struct CropRequest: Identifiable {
+    enum Purpose {
+        case card
+        /// Cutting the stamp out of part of the back; `start` is where it was found
+        /// (screen corners within `image`), if anywhere.
+        case stamp(start: [CGPoint]?)
+    }
+
     let id = UUID()
     let side: PostcardSide
     let image: UIImage
+    var purpose: Purpose = .card
+
+    var isStamp: Bool {
+        if case .stamp = purpose { return true }
+        return false
+    }
 }
 
 /// Manual crop: drag the four corners onto the card's corners. The result is
 /// straightened, so a card photographed at an angle comes out square.
+/// The same screen cuts a stamp out of the back.
 struct CardCropView: View {
     let request: CropRequest
     var onCrop: (UIImage) -> Void
+    /// The corners the crop used (normalized screen corners within the request's image).
+    var onCorners: (([CGPoint]) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -63,7 +79,7 @@ struct CardCropView: View {
             }
             .accessibilityLabel("Cancel cropping")
             Spacer()
-            MonoLabel("Crop the \(request.side.title.lowercased())", color: Palette.paper)
+            MonoLabel(request.isStamp ? "Cut out the stamp" : "Crop the \(request.side.title.lowercased())", color: Palette.paper)
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
@@ -129,14 +145,19 @@ struct CardCropView: View {
                     .onEnded { _ in dragOffset = nil }
             )
             .accessibilityLabel("\(Self.cornerNames[index]) corner")
-            .accessibilityHint("Drag onto the card’s corner")
+            .accessibilityHint(request.isStamp ? "Drag onto the stamp’s corner" : "Drag onto the card’s corner")
     }
 
     private var hint: some View {
-        Text(isDetecting ? "Looking for the card’s edges…" : "Drag the corners onto the card’s corners.")
+        Text(hintText)
             .mailbagFont(.caption)
             .foregroundStyle(Palette.paper.opacity(0.8))
             .frame(minHeight: 24)
+    }
+
+    private var hintText: String {
+        if request.isStamp { return "Drag the corners onto the stamp’s edge." }
+        return isDetecting ? "Looking for the card’s edges…" : "Drag the corners onto the card’s corners."
     }
 
     private var bottomBar: some View {
@@ -152,16 +173,18 @@ struct CardCropView: View {
                 .disabled(detectedCorners == nil)
                 .opacity(detectedCorners == nil ? 0.4 : 1)
 
-                Button {
-                    withAnimation(.snappy) { corners = CropGeometry.fullFrame }
-                } label: {
-                    Label("Full photo", systemImage: "arrow.up.left.and.arrow.down.right")
+                if !request.isStamp {
+                    Button {
+                        withAnimation(.snappy) { corners = CropGeometry.fullFrame }
+                    } label: {
+                        Label("Full photo", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .background(Capsule().fill(Palette.paper))
                 }
-                .buttonStyle(OutlineButtonStyle())
-                .background(Capsule().fill(Palette.paper))
             }
 
-            Button(isCropping ? "Cropping…" : "Crop") {
+            Button(isCropping ? "Cropping…" : (request.isStamp ? "Keep this stamp" : "Crop")) {
                 Task { await crop() }
             }
             .buttonStyle(PrimaryButtonStyle())
@@ -175,6 +198,13 @@ struct CardCropView: View {
     // MARK: Work
 
     private func detect() async {
+        if case .stamp(let start) = request.purpose {
+            // The stamp was searched for already; start from what was found, or a guess.
+            isDetecting = false
+            detectedCorners = start
+            corners = start ?? StampCorners.guessInWindow
+            return
+        }
         let image = request.image
         let quad = await Task.detached(priority: .userInitiated) {
             CardTrimmer.detectCard(in: image)
@@ -190,6 +220,7 @@ struct CardCropView: View {
     }
 
     private func crop() async {
+        onCorners?(corners)
         if CropGeometry.isFullFrame(corners) {
             onCrop(request.image)
             dismiss()

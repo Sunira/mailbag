@@ -322,8 +322,12 @@ struct ReviewView: View {
     private func save() async {
         isSaving = true
         pendingNewCountry = newCountryMoment()
-        modelContext.insert(draft.makePostcard())
+        let postcard = draft.makePostcard()
+        modelContext.insert(postcard)
         try? modelContext.save()
+        // Cut the stamp off the back for the Stamps page; it finishes after Review closes.
+        let back = draft.back
+        Task { await postcard.findStamp(in: back) }
 
         if saveToPhotos {
             do {

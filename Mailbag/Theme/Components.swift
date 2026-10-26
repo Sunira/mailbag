@@ -205,6 +205,7 @@ struct PillPicker<Option: Hashable>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .id(option)  // lets a scrolling pill row bring the selection into view
             }
         }
         .animation(.snappy(duration: 0.2), value: selection)
