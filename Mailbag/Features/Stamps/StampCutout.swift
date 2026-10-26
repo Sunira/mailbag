@@ -1,24 +1,26 @@
 import SwiftUI
 
 /// Everything the cut-out screen needs for one stamp on a saved card (or a new
-/// one): the part of the back around it, so the handles are easy to place, and
-/// where to start.
+/// one): the whole back, which part of it to show first, and where to start.
+/// Points are normalized on the whole back, top-left origin.
 struct StampCutout: Identifiable {
     let id = UUID()
     let postcard: Postcard
     /// The stamp being adjusted; nil when adding one.
     let stamp: Stamp?
-    /// The part of the back shown, and where it sits on the back (normalized, top-left origin).
-    let image: UIImage
+    let back: UIImage
+    /// What to show first: around the stamp when adjusting, the whole card when adding.
     let window: CGRect
-    /// Handles to start from, within `image`: the saved cut, else what was found, else nil.
+    /// Handles to start from: the saved cut, else what was found, else nil.
     let start: [CGPoint]?
     /// What the finder outlines here now (a rectangle), for the Auto button.
     let detected: [CGPoint]?
-    /// The card's other stamps, within `image`, drawn faintly so they're not cut twice.
+    /// The card's other stamps, drawn faintly so they're not cut twice.
     let others: [[CGPoint]]
     let shape: StampShape
     let quarterTurns: Int
+
+    static let wholeCard = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     /// Builds the cut-out for one of a card's stamps, or for a new one when `stamp` is nil.
     @MainActor
@@ -28,35 +30,39 @@ struct StampCutout: Identifiable {
         let savedShape = saved == nil ? StampShape.rectangle : (stamp?.shape ?? .rectangle)
         let savedTurns = saved == nil ? 0 : (stamp?.turns ?? 0)
         let others = postcard.sortedStamps.filter { $0 !== stamp }.compactMap(\.screenCorners)
-        let prepared = await Task.detached(priority: .userInitiated) { () -> (image: UIImage, window: CGRect, found: [CGPoint]?)? in
-            guard let back = UIImage(data: data).map({ ImageProcessing.normalized($0) }),
-                  let cg = back.cgImage else { return nil }
+        let prepared = await Task.detached(priority: .userInitiated) { () -> (back: UIImage, found: [CGPoint]?)? in
+            guard let back = UIImage(data: data).map({ ImageProcessing.normalized($0, maxDimension: 2400) }) else { return nil }
             let candidates = StampFinder.findAll(in: back).map(CropGeometry.screenCorners(from:))
             // Adjusting: what the finder sees where this stamp is. Adding: one the card doesn't have yet.
             let found = candidates.first { candidate in
                 if let saved { return StampCorners.overlap(candidate, saved) }
                 return !others.contains { StampCorners.overlap(candidate, $0) }
             }
-            let window = StampCorners.window(around: saved ?? found)
-            let rect = CGRect(
-                x: window.minX * CGFloat(cg.width), y: window.minY * CGFloat(cg.height),
-                width: window.width * CGFloat(cg.width), height: window.height * CGFloat(cg.height)
-            ).integral
-            return cg.cropping(to: rect).map { (UIImage(cgImage: $0), window, found) }
+            return (back, found)
         }.value
         guard let prepared else { return nil }
-        let detected = prepared.found.map { StampCorners.toWindow($0, prepared.window) }
         return StampCutout(
             postcard: postcard,
             stamp: stamp,
-            image: prepared.image,
-            window: prepared.window,
-            start: saved.map { StampCorners.toWindow($0, prepared.window) } ?? detected,
-            detected: detected,
-            others: others.map { StampCorners.toWindow($0, prepared.window) },
+            back: prepared.back,
+            window: saved.map { StampCorners.window(around: $0) } ?? wholeCard,
+            start: saved ?? prepared.found,
+            detected: prepared.found,
+            others: others,
             shape: saved?.count == savedShape.handleCount ? savedShape : .rectangle,
             quarterTurns: savedTurns
         )
+    }
+
+    /// The part of `back` inside `window`.
+    static func crop(_ back: UIImage, to window: CGRect) -> UIImage? {
+        guard window != wholeCard else { return back }
+        guard let cg = back.cgImage else { return nil }
+        let rect = CGRect(
+            x: window.minX * CGFloat(cg.width), y: window.minY * CGFloat(cg.height),
+            width: window.width * CGFloat(cg.width), height: window.height * CGFloat(cg.height)
+        ).integral
+        return cg.cropping(to: rect).map { UIImage(cgImage: $0) }
     }
 }
 
@@ -64,12 +70,17 @@ struct StampCutout: Identifiable {
 /// upright, and keep it. Laid out like the crop screen.
 struct StampCutView: View {
     let cutout: StampCutout
+    /// Called with the handles on the whole back.
     var onKeep: (_ cut: StampCutter.Cut, _ shape: StampShape, _ points: [CGPoint], _ quarterTurns: Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     @State private var shape: StampShape = .rectangle
+    /// Handles, normalized within `window`.
     @State private var points: [CGPoint] = []
+    /// The part of the back on screen, and its picture.
+    @State private var window = StampCutout.wholeCard
+    @State private var image: UIImage?
     @State private var quarterTurns = 0
     @State private var preview: StampCutter.Cut?
     @State private var isKeeping = false
@@ -82,10 +93,12 @@ struct StampCutView: View {
             shapePicker
                 .padding(.top, 4)
             GeometryReader { geometry in
-                let size = CropGeometry.fittedSize(cutout.image.size, in: geometry.size)
-                editor(size: size)
-                    .frame(width: size.width, height: size.height)
-                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                if let image {
+                    let size = CropGeometry.fittedSize(image.size, in: geometry.size)
+                    editor(image: image, size: size)
+                        .frame(width: size.width, height: size.height)
+                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                }
             }
             .padding(28)
             previewRow
@@ -97,8 +110,11 @@ struct StampCutView: View {
             hasLoaded = true
             shape = cutout.shape
             quarterTurns = cutout.quarterTurns
-            let start = cutout.start ?? StampCorners.guessInWindow
-            points = start.count == shape.handleCount ? start : shape.defaultPoints(around: start)
+            window = cutout.window
+            image = StampCutout.crop(cutout.back, to: window)
+            let start = cutout.start ?? StampCorners.guess(avoiding: cutout.others)
+            let fitted = start.count == shape.handleCount ? start : shape.defaultPoints(around: start)
+            points = StampCorners.toWindow(fitted, window)
             await refreshPreview()
         }
     }
@@ -120,7 +136,16 @@ struct StampCutView: View {
             Spacer()
             MonoLabel("Cut out the stamp", color: Palette.paper)
             Spacer()
-            Color.clear.frame(width: 44, height: 44)
+            Button {
+                toggleZoom()
+            } label: {
+                Image(systemName: isWholeCard ? "plus.magnifyingglass" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Palette.paper)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(isWholeCard ? "Zoom in on the stamp" : "Show the whole card")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -152,18 +177,19 @@ struct StampCutView: View {
         .padding(.horizontal, 16)
     }
 
-    private func editor(size: CGSize) -> some View {
+    private func editor(image: UIImage, size: CGSize) -> some View {
         let screen = points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+        let others = cutout.others.map { StampCorners.toWindow($0, window) }
         return ZStack(alignment: .topLeading) {
-            Image(uiImage: cutout.image)
+            Image(uiImage: image)
                 .resizable()
                 .frame(width: size.width, height: size.height)
                 .accessibilityHidden(true)
 
             // The card's other stamps, so it's clear which one this is.
-            ForEach(cutout.others.indices, id: \.self) { index in
+            ForEach(others.indices, id: \.self) { index in
                 Path { path in
-                    path.addLines(cutout.others[index].map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) })
+                    path.addLines(others[index].map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) })
                     path.closeSubpath()
                 }
                 .stroke(Palette.paper.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
@@ -280,7 +306,7 @@ struct StampCutView: View {
                 guard let detected = cutout.detected else { return }
                 withAnimation(.snappy) {
                     shape = .rectangle
-                    points = detected
+                    points = StampCorners.toWindow(detected, window)
                     quarterTurns = 0
                 }
                 Task { await refreshPreview() }
@@ -305,6 +331,17 @@ struct StampCutView: View {
 
     // MARK: Work
 
+    private var isWholeCard: Bool { window == StampCutout.wholeCard }
+
+    /// Switches between the whole card and a close-up of the handles, keeping them on the same spot.
+    private func toggleZoom() {
+        let onBack = StampCorners.fromWindow(points, window)
+        let next = isWholeCard ? StampCorners.window(around: onBack) : StampCutout.wholeCard
+        window = next
+        image = StampCutout.crop(cutout.back, to: next)
+        points = StampCorners.toWindow(onBack, next)
+    }
+
     private func choose(_ option: StampShape) {
         guard option != shape else { return }
         withAnimation(.snappy) {
@@ -315,9 +352,10 @@ struct StampCutView: View {
     }
 
     private func makeCut() async -> StampCutter.Cut? {
-        let image = cutout.image, shape = shape, points = points, turns = quarterTurns
+        let back = cutout.back, shape = shape, turns = quarterTurns
+        let onBack = StampCorners.fromWindow(points, window)
         return await Task.detached(priority: .userInitiated) {
-            StampCutter.cut(image, shape: shape, points: points, quarterTurns: turns)
+            StampCutter.cut(back, shape: shape, points: onBack, quarterTurns: turns)
         }.value
     }
 
@@ -328,7 +366,7 @@ struct StampCutView: View {
     private func keep() async {
         isKeeping = true
         if let cut = await makeCut() {
-            onKeep(cut, shape, points, ((quarterTurns % 4) + 4) % 4)
+            onKeep(cut, shape, StampCorners.fromWindow(points, window), ((quarterTurns % 4) + 4) % 4)
         }
         isKeeping = false
         dismiss()
@@ -340,8 +378,7 @@ private struct StampCutoutPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content.fullScreenCover(item: $cutout) { cutout in
-            StampCutView(cutout: cutout) { cut, shape, points, turns in
-                let onBack = StampCorners.fromWindow(points, cutout.window)
+            StampCutView(cutout: cutout) { cut, shape, onBack, turns in
                 Task {
                     if let stamp = cutout.stamp {
                         await stamp.update(with: cut, shape: shape, corners: onBack, quarterTurns: turns)

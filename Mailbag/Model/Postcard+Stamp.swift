@@ -158,9 +158,20 @@ enum StampCorners {
         return boxA.contains(CGPoint(x: boxB.midX, y: boxB.midY)) || boxB.contains(CGPoint(x: boxA.midX, y: boxA.midY))
     }
 
-    /// Where a stamp most likely is when nothing was found: inset in the top-right
-    /// of the window, so the handles start somewhere sensible.
-    static let guessInWindow: [CGPoint] = [
-        CGPoint(x: 0.55, y: 0.12), CGPoint(x: 0.88, y: 0.12), CGPoint(x: 0.88, y: 0.6), CGPoint(x: 0.55, y: 0.6),
+    /// Where a stamp most likely is when nothing was found: the top-right of the
+    /// back, so the handles start somewhere sensible.
+    static let guess: [CGPoint] = [
+        CGPoint(x: 0.76, y: 0.07), CGPoint(x: 0.93, y: 0.07), CGPoint(x: 0.93, y: 0.32), CGPoint(x: 0.76, y: 0.32),
     ]
+
+    /// The guess moved left (then down) until it's clear of the stamps already cut.
+    static func guess(avoiding others: [[CGPoint]]) -> [CGPoint] {
+        for dy in [0, 0.3] as [CGFloat] {
+            for dx in [0, -0.19, -0.38] as [CGFloat] {
+                let moved = guess.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+                if !others.contains(where: { overlap(moved, $0) }) { return moved }
+            }
+        }
+        return guess
+    }
 }

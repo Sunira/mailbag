@@ -3,14 +3,15 @@ import UIKit
 import Vision
 
 /// Finds the stamps on the back of a postcard. Stamps go in the top-right corner,
-/// so only that part of the back is searched: for stamp-shaped rectangles (Vision)
+/// so only the right side of the back is searched: for stamp-shaped rectangles (Vision)
 /// and for patches of colour, since stamps are usually the most colourful things
 /// on an otherwise plain back. A card can carry several.
 ///
 /// Quads use Vision's normalized space (0–1, origin bottom-left), like `CardTrimmer`.
 enum StampFinder {
-    /// The part of the back that gets searched, in Vision's space: the top-right corner.
-    static let searchRegion = CGRect(x: 0.45, y: 0.4, width: 0.55, height: 0.6)
+    /// The part of the back that gets searched, in Vision's space: the right side,
+    /// top three quarters, where stamps go (several can run down or across it).
+    static let searchRegion = CGRect(x: 0.4, y: 0.25, width: 0.6, height: 0.75)
 
     /// A stamp's size as a share of the whole back: big enough not to be a speck,
     /// small enough not to be a printed box or the card's own edge.
@@ -148,7 +149,7 @@ enum StampFinder {
         // Stamps can be portrait or landscape: short side / long side from about 1:2 to square.
         request.minimumAspectRatio = 0.45
         request.maximumAspectRatio = 1
-        request.minimumSize = 0.12
+        request.minimumSize = 0.08
         request.minimumConfidence = 0.4
         request.quadratureTolerance = 15
         request.maximumObservations = 16

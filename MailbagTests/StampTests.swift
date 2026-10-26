@@ -191,6 +191,13 @@ struct StampFinderTests {
         #expect(StampFinder.findAll(in: drawnBack(stamps: [])).isEmpty)
     }
 
+    @Test("Finds stamps stacked down the side, not just in the corner")
+    func findsStackedStamps() {
+        let top = CGRect(x: 1250, y: 70, width: 140, height: 180)
+        let lower = CGRect(x: 1250, y: 420, width: 140, height: 180)
+        #expect(StampFinder.findAll(in: drawnBack(stamps: [top, lower])).count == 2)
+    }
+
     @Test("Finds two stamps side by side, left to right")
     func findsTwoStamps() {
         let left = CGRect(x: 1150, y: 80, width: 140, height: 180)
@@ -219,6 +226,13 @@ struct StampCornersTests {
         let window = StampCorners.window(around: corners)
         #expect(window.minX < 0.8 && window.maxX <= 1 && window.minY >= 0 && window.maxY > 0.35)
         #expect(StampCorners.window(around: nil) == StampCorners.stampCorner)
+    }
+
+    @Test("A new stamp's starting box steps clear of the stamps already cut")
+    func guessAvoidsOthers() {
+        #expect(StampCorners.guess(avoiding: []) == StampCorners.guess)
+        let moved = StampCorners.guess(avoiding: [StampCorners.guess])
+        #expect(!StampCorners.overlap(moved, StampCorners.guess))
     }
 
     @Test("Corners map into the window and back")
