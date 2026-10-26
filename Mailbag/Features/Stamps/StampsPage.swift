@@ -132,7 +132,7 @@ struct StampsPage: View {
                 .foregroundStyle(Palette.ink)
             Text(isSearching
                  ? "Try another country or ID, or swipe to another page."
-                 : "Each card you save has its stamp cut from the back and kept here. You can cut one out yourself on the card’s page.")
+                 : "Stamps on the cards you receive are cut from the back and kept here. You can cut one out yourself on the card’s page.")
                 .mailbagFont(.body)
                 .foregroundStyle(Palette.inkMuted)
         }

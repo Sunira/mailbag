@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var resizeProgress: (done: Int, total: Int)?
     @State private var resizeResult: String?
 
+    @AppStorage(AppSettings.showSentStamps) private var showSentStamps = false
     @AppStorage(AppSettings.aiProvider) private var providerRaw = AIProvider.off.rawValue
     @State private var apiKey = ""
     @State private var model = ""
@@ -37,6 +38,9 @@ struct SettingsView: View {
                     .padding(.top, 16)
 
                 storageSection
+                    .padding(.top, 20)
+
+                stampsSection
                     .padding(.top, 20)
 
                 section
@@ -161,6 +165,29 @@ struct SettingsView: View {
     // MARK: Scan size & storage
 
     private var scanSize: ScanSize { ScanSize(rawValue: scanSizeRaw) ?? ScanSize.defaultSize }
+
+    private var stampsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Stamps")
+                .mailbagFont(.cardTitle)
+                .foregroundStyle(Palette.ink)
+            Toggle(isOn: $showSentStamps) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Include stamps on cards I sent")
+                        .mailbagFont(.label)
+                        .foregroundStyle(Palette.ink)
+                    Text("The Stamps page shows stamps from cards sent to you. Turn this on to add the ones you put on your own cards.")
+                        .mailbagFont(.caption)
+                        .foregroundStyle(Palette.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(Palette.success)
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.card))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.hairline, lineWidth: 1))
+    }
 
     private var storageSection: some View {
         VStack(alignment: .leading, spacing: 16) {

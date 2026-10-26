@@ -93,6 +93,7 @@ struct CollectionView: View {
     @State private var page: MailbagPage = .received
     /// True while saved cards are being searched for stamps they don't have yet.
     @State private var isFindingStamps = false
+    @AppStorage(AppSettings.showSentStamps) private var showSentStamps = false
     @State private var isSearching = false
     @State private var searchText = ""
 
@@ -133,9 +134,12 @@ struct CollectionView: View {
         postcards.filter { page.includes($0) && matchesSearch($0) }
     }
 
-    /// Every stamp, newest card first, for the Stamps page.
+    /// Every stamp, newest card first, for the Stamps page: from cards sent to you,
+    /// plus your own sent cards' stamps when that's turned on in Settings.
     private var stamps: [Stamp] {
-        postcards.filter(matchesSearch).flatMap(\.sortedStamps)
+        postcards
+            .filter { (showSentStamps || $0.direction == .received) && matchesSearch($0) }
+            .flatMap(\.sortedStamps)
     }
 
     private func matchesSearch(_ card: Postcard) -> Bool {

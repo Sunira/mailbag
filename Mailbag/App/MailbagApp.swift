@@ -24,4 +24,6 @@ enum AppSettings {
     static let scanSize = "scanSize"
     /// `ScanLook` raw value: how the scan screen processes each picture.
     static let scanLook = "scanLook"
+    /// Whether the Stamps page also shows stamps from cards you sent (off by default).
+    static let showSentStamps = "showSentStamps"
 }

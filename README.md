@@ -22,7 +22,7 @@ A received card that hasn't been registered on Postcrossing yet wears a red **Un
 
 ### Stamps
 
-Every stamp on a card's back (up to four) is cut out when you save it and kept on the **Stamps** page, with a perforated edge, by date or by country. Cards saved before stamps were kept are searched the first time the app opens. Each card's page shows its stamps: tap one to adjust it, hold it to remove it, or **Add a stamp** if one was missed. The cut-out screen takes Rectangle, Triangle, Diamond and Round stamps, straightens crooked ones, and turns sideways ones upright; shaped stamps keep their outline, perforated along each edge. Tap a stamp on the Stamps page to open its card.
+Every stamp on a card's back (up to four) is cut out when you save it and kept on the **Stamps** page (cards sent to you; stamps on cards you sent can be included in Settings), with a perforated edge, by date or by country. Cards saved before stamps were kept are searched the first time the app opens. Each card's page shows its stamps: tap one to adjust it, hold it to remove it, or **Add a stamp** if one was missed. The cut-out screen takes Rectangle, Triangle, Diamond and Round stamps, straightens crooked ones, and turns sideways ones upright; shaped stamps keep their outline, perforated along each edge. Tap a stamp on the Stamps page to open its card.
 
 ### Scanning
 
