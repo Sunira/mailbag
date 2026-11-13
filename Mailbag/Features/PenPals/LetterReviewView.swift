@@ -98,6 +98,11 @@ struct LetterReviewView: View {
                                 draft.movePage(at: index, by: 1)
                             }
                         }
+                        if draft.canUndoCrop(at: index) {
+                            pageButton("crop", label: "Undo crop on page \(index + 1)", disabled: false) {
+                                Task { await draft.undoCrop(at: index) }
+                            }
+                        }
                     }
                 }
                 ForEach(Array(draft.envelope.enumerated()), id: \.offset) { index, side in

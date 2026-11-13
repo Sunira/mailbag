@@ -59,25 +59,29 @@ private struct LetterScanFlow: ViewModifier {
     private func beginReview() {
         guard let (request, scan) = scanned else { return }
         scanned = nil
-        draft = LetterDraft(pages: scan.pages, envelope: scan.envelope, penPal: request.penPal, direction: request.direction)
+        draft = LetterDraft(pages: scan.pages, originals: scan.originals, envelope: scan.envelope, penPal: request.penPal, direction: request.direction)
     }
 
-    /// Photos come in the order they were picked; each is straightened like a camera scan.
+    /// Photos come in the order they were picked; each is straightened like a camera scan,
+    /// but only trimmed when what's found is shaped like a whole page.
     private func importPages(_ items: [PhotosPickerItem], for request: LetterScanRequest) async {
         var pages: [UIImage] = []
+        var originals: [UIImage?] = []
         for item in items {
             if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                let page = await Task.detached(priority: .userInitiated) {
+                let (page, original) = await Task.detached(priority: .userInitiated) { () -> (UIImage, UIImage?) in
                     let upright = ImageProcessing.normalized(image)
-                    return CardTrimmer.trimmed(upright) ?? upright
+                    guard let trimmed = LetterPageTrimmer.trimmed(upright) else { return (upright, nil) }
+                    return (trimmed, upright)
                 }.value
                 pages.append(page)
+                originals.append(original)
             }
         }
         importItems = []
         importing = nil
         guard !pages.isEmpty else { return }
-        draft = LetterDraft(pages: pages, envelope: [], penPal: request.penPal, direction: request.direction)
+        draft = LetterDraft(pages: pages, originals: originals, envelope: [], penPal: request.penPal, direction: request.direction)
     }
 }
 

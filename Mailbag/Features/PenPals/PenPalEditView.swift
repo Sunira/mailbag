@@ -14,6 +14,9 @@ struct PenPalEditView: View {
     @State private var address = ""
     @State private var notes = ""
     @State private var hasLoaded = false
+    @FocusState private var focus: Field?
+
+    private enum Field: Hashable { case name, country, address, notes }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var countryIsUnknown: Bool {
@@ -33,12 +36,18 @@ struct PenPalEditView: View {
                 field("Name") {
                     TextField("Aino Virtanen", text: $name)
                         .textContentType(.name)
+                        .focused($focus, equals: .name)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .country }
                         .mailbagFont(.body)
                         .fieldChrome()
                 }
                 field("Country") {
                     TextField("Finland", text: $country)
                         .textContentType(.countryName)
+                        .focused($focus, equals: .country)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .address }
                         .mailbagFont(.body)
                         .fieldChrome()
                     if countryIsUnknown {
@@ -51,6 +60,7 @@ struct PenPalEditView: View {
                     TextField("Street, city, postcode", text: $address, axis: .vertical)
                         .textContentType(.fullStreetAddress)
                         .lineLimit(2...5)
+                        .focused($focus, equals: .address)
                         .mailbagFont(.body)
                         .padding(.vertical, 12)
                         .fieldChrome()
@@ -58,19 +68,25 @@ struct PenPalEditView: View {
                 field("Notes") {
                     TextField("Likes stamps with birds, has a cat called Kuu", text: $notes, axis: .vertical)
                         .lineLimit(2...6)
+                        .focused($focus, equals: .notes)
                         .mailbagFont(.body)
                         .padding(.vertical, 12)
                         .fieldChrome()
                 }
-
-                Button(penPal == nil ? "Add pen pal" : "Save", action: save)
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(trimmedName.isEmpty)
-                    .opacity(trimmedName.isEmpty ? 0.5 : 1)
-                    .padding(.top, 8)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 32)
+            .padding(.bottom, 16)
+        }
+        // The button sits in a bar under the form, so it rides up with the keyboard.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(penPal == nil ? "Add pen pal" : "Save", action: save)
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(trimmedName.isEmpty)
+                .opacity(trimmedName.isEmpty ? 0.5 : 1)
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+                .padding(.bottom, 12)
+                .background(Palette.paper)
         }
         .background(Palette.paper.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)

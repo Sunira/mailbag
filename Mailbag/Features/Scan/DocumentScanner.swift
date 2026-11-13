@@ -12,6 +12,9 @@ enum ScanMode: Sendable {
 struct LetterScan {
     var pages: [UIImage]
     var envelope: [UIImage]
+    /// For each page, the photo before it was trimmed (nil when it wasn't trimmed),
+    /// so Review can undo a crop.
+    var originals: [UIImage?] = []
 }
 
 /// In letter mode, which part of the letter the shutter is collecting.
@@ -78,6 +81,8 @@ struct DocumentScanner: View {
     // Letter mode
     @State private var part: LetterPart = .pages
     @State private var pages: [UIImage] = []
+    /// In step with `pages`: each page's untrimmed photo, or nil if it wasn't trimmed.
+    @State private var pageOriginals: [UIImage?] = []
     @State private var envelope: [UIImage] = []
     /// The page being retaken, when one was tapped in the filmstrip.
     @State private var retakingPage: Int?
@@ -441,10 +446,19 @@ struct DocumentScanner: View {
         Task {
             defer { isCapturing = false }
             guard let photo = await camera.capturePhoto() else { return }
-            let page = await Task.detached(priority: .userInitiated) {
+            let isLetterPage = mode == .letter && capturedPart == .pages
+            let (page, original) = await Task.detached(priority: .userInitiated) { () -> (UIImage, UIImage?) in
                 let upright = ImageProcessing.normalized(photo)
+                // Letter pages are only trimmed to something shaped like a whole page,
+                // and keep the untrimmed photo so Review can undo the crop.
+                if isLetterPage {
+                    guard let trimmed = LetterPageTrimmer.trimmed(upright) else {
+                        return (chosenLook.applied(to: upright), nil)
+                    }
+                    return (chosenLook.applied(to: trimmed), chosenLook.applied(to: upright))
+                }
                 let card = straighten ? (CardTrimmer.trimmed(upright) ?? upright) : upright
-                return chosenLook.applied(to: card)
+                return (chosenLook.applied(to: card), nil)
             }.value
             switch mode {
             case .postcard:
@@ -456,19 +470,21 @@ struct DocumentScanner: View {
                     finish(back: page)
                 }
             case .letter:
-                store(page, as: capturedPart)
+                store(page, original: original, as: capturedPart)
             }
         }
     }
 
-    private func store(_ page: UIImage, as capturedPart: LetterPart) {
+    private func store(_ page: UIImage, original: UIImage?, as capturedPart: LetterPart) {
         switch capturedPart {
         case .pages:
             if let index = retakingPage, pages.indices.contains(index) {
                 pages[index] = page
+                pageOriginals[index] = original
                 retakingPage = nil
             } else {
                 pages.append(page)
+                pageOriginals.append(original)
             }
         case .envelope:
             guard envelope.count < Self.envelopeSides else { return }
@@ -483,6 +499,7 @@ struct DocumentScanner: View {
         case .pages:
             guard pages.indices.contains(index) else { return }
             pages.remove(at: index)
+            pageOriginals.remove(at: index)
             retakingPage = nil
         case .envelope:
             guard envelope.indices.contains(index) else { return }
@@ -499,7 +516,7 @@ struct DocumentScanner: View {
     private func finishLetter() {
         guard !pages.isEmpty else { return }
         camera.stop()
-        onFinishLetter(LetterScan(pages: pages, envelope: envelope))
+        onFinishLetter(LetterScan(pages: pages, envelope: envelope, originals: pageOriginals))
     }
 }
 

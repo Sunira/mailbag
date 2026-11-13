@@ -8,6 +8,9 @@ import SwiftData
 final class LetterDraft: Identifiable {
     let id = UUID()
     var pages: [UIImage]
+    /// In step with `pages`: each page's photo before it was trimmed, or nil when
+    /// it wasn't trimmed (or the crop was already undone).
+    private(set) var originals: [UIImage?]
     var envelope: [UIImage]
 
     var penPal: PenPal?
@@ -25,8 +28,9 @@ final class LetterDraft: Identifiable {
     private var pageTexts: [String] = []
     private var autoTranscript = ""
 
-    init(pages: [UIImage], envelope: [UIImage], penPal: PenPal?, direction: PostcardDirection = .received) {
+    init(pages: [UIImage], originals: [UIImage?] = [], envelope: [UIImage], penPal: PenPal?, direction: PostcardDirection = .received) {
         self.pages = pages
+        self.originals = pages.indices.map { originals.indices.contains($0) ? originals[$0] : nil }
         self.envelope = envelope
         self.penPal = penPal
         setDirection(direction)
@@ -68,13 +72,28 @@ final class LetterDraft: Identifiable {
         let target = index + offset
         guard pages.indices.contains(index), pages.indices.contains(target) else { return }
         pages.swapAt(index, target)
+        originals.swapAt(index, target)
         if pageTexts.indices.contains(index), pageTexts.indices.contains(target) { pageTexts.swapAt(index, target) }
     }
 
     func removePage(at index: Int) {
         guard pages.indices.contains(index), pages.count > 1 else { return }
         pages.remove(at: index)
+        originals.remove(at: index)
         if pageTexts.indices.contains(index) { pageTexts.remove(at: index) }
+    }
+
+    func canUndoCrop(at index: Int) -> Bool {
+        originals.indices.contains(index) && originals[index] != nil
+    }
+
+    /// Puts back the photo as it was before trimming, then reads the pages again,
+    /// since the crop may have cut off some of the writing.
+    func undoCrop(at index: Int) async {
+        guard canUndoCrop(at: index), let original = originals[index] else { return }
+        pages[index] = original
+        originals[index] = nil
+        await readPages()
     }
 
     var canSave: Bool { penPal != nil && !pages.isEmpty && !isSaving }
