@@ -9,7 +9,8 @@ struct ReviewView: View {
     var onShowMap: () -> Void = {}
 
     @Environment(\.modelContext) private var modelContext
-    @Query private var postcards: [Postcard]
+    /// For the "new country" check, which ignores cards swapped with pen pals.
+    @Query(filter: #Predicate<Postcard> { $0.penPal == nil }) private var postcards: [Postcard]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -324,6 +325,7 @@ struct ReviewView: View {
         pendingNewCountry = newCountryMoment()
         let postcard = draft.makePostcard()
         modelContext.insert(postcard)
+        postcard.penPal = draft.penPal  // linked after inserting, as SwiftData needs
         try? modelContext.save()
         // Cut the stamps off the back for the Stamps page; it finishes after Review closes.
         let back = draft.back
@@ -355,6 +357,8 @@ struct ReviewView: View {
 
     /// The moment to show if this card's country isn't in the mailbag yet (for its direction).
     private func newCountryMoment() -> NewCountryMoment? {
+        // Pen pal cards stay off the map, so they never add a country.
+        guard draft.penPal == nil else { return nil }
         let existing = postcards.map(\.counted)
         let card = CountedCard(country: draft.country, direction: draft.direction, date: draft.date)
         guard let code = CountryStats.newCountry(card, among: existing) else { return nil }

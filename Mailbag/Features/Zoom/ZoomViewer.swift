@@ -62,7 +62,7 @@ struct ZoomViewer: View {
 }
 
 /// UIScrollView gives the natural iOS pinch, pan, bounce and double-tap zoom.
-private struct ZoomableImage: UIViewRepresentable {
+struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
 
     func makeUIView(context: Context) -> ZoomingScrollView {

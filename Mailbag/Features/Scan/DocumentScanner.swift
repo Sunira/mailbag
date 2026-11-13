@@ -1,16 +1,67 @@
 import SwiftUI
 
+/// What the scan screen is collecting.
+enum ScanMode: Sendable {
+    /// A postcard: the front, then the back.
+    case postcard
+    /// A letter: any number of pages, plus the envelope's front and back if you like.
+    case letter
+}
+
+/// The pages and envelope of a scanned letter, each already straightened.
+struct LetterScan {
+    var pages: [UIImage]
+    var envelope: [UIImage]
+}
+
+/// In letter mode, which part of the letter the shutter is collecting.
+enum LetterPart: String, CaseIterable, Hashable, Sendable {
+    case pages, envelope
+
+    var title: String {
+        switch self {
+        case .pages: "Pages"
+        case .envelope: "Envelope"
+        }
+    }
+}
+
 /// Screen 2 (Scan): a dark viewfinder with corner guides, a Front/Back toggle,
 /// a Photo/Color choice and a postmark-style shutter. Nothing is captured until
 /// the shutter is pressed. The front is straightened to the card here ("we'll
 /// straighten the edges for you"); the back is passed on as photographed so
 /// Review can trim it and still offer to undo the trim.
 /// Finishes with one or two pages: the front, then the back.
+///
+/// In letter mode the same screen collects a letter instead: a Pages/Envelope
+/// toggle, A4 guides, every page straightened, a filmstrip of the pages so far
+/// (tap one to retake it) and a Done button.
 struct DocumentScanner: View {
-    var onFinish: ([UIImage]) -> Void
-    var onCancel: () -> Void
+    let mode: ScanMode
+    private let onFinishPostcard: ([UIImage]) -> Void
+    private let onFinishLetter: (LetterScan) -> Void
+    let onCancel: () -> Void
+
+    /// Postcard mode: finishes with the front, then the back if there is one.
+    init(onFinish: @escaping ([UIImage]) -> Void, onCancel: @escaping () -> Void) {
+        mode = .postcard
+        onFinishPostcard = onFinish
+        onFinishLetter = { _ in }
+        self.onCancel = onCancel
+    }
+
+    /// Letter mode: finishes with the pages in order and up to two envelope sides.
+    init(onFinishLetter: @escaping (LetterScan) -> Void, onCancel: @escaping () -> Void) {
+        mode = .letter
+        onFinishPostcard = { _ in }
+        self.onFinishLetter = onFinishLetter
+        self.onCancel = onCancel
+    }
 
     static var isSupported: Bool { CameraSession.isAvailable }
+
+    /// Envelopes have a front and a back and nothing more.
+    private static let envelopeSides = 2
 
     @AppStorage(AppSettings.scanLook) private var lookRaw = ScanLook.defaultLook.rawValue
     @Environment(\.openURL) private var openURL
@@ -24,9 +75,25 @@ struct DocumentScanner: View {
     @State private var shotCount = 0
     @State private var flashOpacity = 0.0
 
+    // Letter mode
+    @State private var part: LetterPart = .pages
+    @State private var pages: [UIImage] = []
+    @State private var envelope: [UIImage] = []
+    /// The page being retaken, when one was tapped in the filmstrip.
+    @State private var retakingPage: Int?
+
     private enum CameraAccess { case checking, granted, denied }
 
     private var guidesArePortrait: Bool { guides.isPortrait }
+
+    /// Long edge over short edge of what's being scanned: A6 postcards, A4 pages, DL envelopes.
+    private var guideRatio: CGFloat {
+        switch (mode, part) {
+        case (.postcard, _): 148.0 / 105.0
+        case (.letter, .pages): 297.0 / 210.0
+        case (.letter, .envelope): 220.0 / 110.0
+        }
+    }
 
     private var look: Binding<ScanLook> {
         Binding {
@@ -55,6 +122,7 @@ struct DocumentScanner: View {
         .preferredColorScheme(.dark)
         .sensoryFeedback(.impact(weight: .medium), trigger: shotCount)
         .task {
+            if mode == .letter { guides.set(portrait: true) }
             guard await CameraSession.requestAccess() else {
                 access = .denied
                 return
@@ -68,6 +136,10 @@ struct DocumentScanner: View {
                 }
             }
         }
+        .onChange(of: part) { _, newPart in
+            retakingPage = nil
+            guides.set(portrait: newPart == .pages)
+        }
         .onDisappear { camera.stop() }
     }
 
@@ -75,11 +147,18 @@ struct DocumentScanner: View {
 
     private var topBar: some View {
         ZStack {
-            NightPillPicker(options: PostcardSide.allCases, selection: $side, title: \.title) { option in
-                option == .front || front != nil
+            switch mode {
+            case .postcard:
+                NightPillPicker(options: PostcardSide.allCases, selection: $side, title: \.title) { option in
+                    option == .front || front != nil
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Side")
+            case .letter:
+                NightPillPicker(options: LetterPart.allCases, selection: $part, title: \.title)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("What you're scanning")
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Side")
 
             HStack {
                 Button("Cancel", action: onCancel)
@@ -95,24 +174,49 @@ struct DocumentScanner: View {
         .padding(.vertical, 8)
     }
 
+    private var hint: String {
+        switch mode {
+        case .postcard:
+            return side == .front ? "Line up the front of the card" : "Now turn it over"
+        case .letter:
+            switch part {
+            case .pages:
+                if let retakingPage { return "Retake page \(retakingPage + 1)" }
+                return "Line up page \(pages.count + 1)"
+            case .envelope:
+                return envelope.isEmpty ? "Line up the envelope" : "Now turn it over"
+            }
+        }
+    }
+
+    private var detectionLabel: String {
+        let thing = switch (mode, part) {
+        case (.postcard, _): "card"
+        case (.letter, .pages): "page"
+        case (.letter, .envelope): "envelope"
+        }
+        return detectedCard == nil ? "Looking for the \(thing)" : "\(thing.capitalized) found"
+    }
+
     private var viewfinder: some View {
         ZStack {
             CameraPreview(session: camera.session, card: detectedCard)
 
             CornerGuides()
                 .stroke(Palette.paper.opacity(detectedCard == nil ? 0.9 : 0.4), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                .aspectRatio(guidesArePortrait ? 105.0 / 148.0 : 148.0 / 105.0, contentMode: .fit)
+                .aspectRatio(guidesArePortrait ? 1 / guideRatio : guideRatio, contentMode: .fit)
                 .padding(24)
                 .animation(.easeInOut(duration: 0.2), value: detectedCard == nil)
                 .animation(.easeInOut(duration: 0.2), value: guidesArePortrait)
+                .animation(.easeInOut(duration: 0.2), value: guideRatio)
 
             VStack(spacing: 6) {
                 Spacer()
-                Text(side == .front ? "Line up the front of the card" : "Now turn it over")
+                Text(hint)
                     .mailbagFont(.hint)
                     .foregroundStyle(Palette.paper)
                     .multilineTextAlignment(.center)
-                MonoLabel(detectedCard == nil ? "Looking for the card" : "Card found", color: Palette.paper.opacity(0.85))
+                MonoLabel(detectionLabel, color: Palette.paper.opacity(0.85))
             }
             .shadow(color: Palette.night.opacity(0.8), radius: 6)
             .padding(.horizontal, 24)
@@ -153,7 +257,7 @@ struct DocumentScanner: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Turn the guides")
-        .accessibilityValue(guidesArePortrait ? "Vertical card" : "Horizontal card")
+        .accessibilityValue(guidesArePortrait ? "Vertical" : "Horizontal")
     }
 
     private var controls: some View {
@@ -163,16 +267,37 @@ struct DocumentScanner: View {
                 .accessibilityLabel("Look")
 
             HStack {
-                frontThumbnail
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                PostmarkShutter(side: side, isBusy: isCapturing, action: capture)
-                skipBackButton
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                switch mode {
+                case .postcard:
+                    frontThumbnail
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PostmarkShutter(label: side.title, accessibilityLabel: "Take picture of the \(side.title.lowercased())", isBusy: isCapturing, action: capture)
+                    skipBackButton
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                case .letter:
+                    filmstrip
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PostmarkShutter(label: shutterLabel, accessibilityLabel: "Take picture of the \(shutterLabel.lowercased())", isBusy: isCapturing || !canShoot, action: capture)
+                    doneButton
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
         }
         .padding(.horizontal, 24)
         .padding(.top, 16)
         .padding(.bottom, 12)
+    }
+
+    private var shutterLabel: String {
+        switch part {
+        case .pages: "Page \((retakingPage ?? pages.count) + 1)"
+        case .envelope: envelope.isEmpty ? "Front" : "Back"
+        }
+    }
+
+    /// The envelope is full once both sides are in; switch back to Pages to go on.
+    private var canShoot: Bool {
+        part == .pages || envelope.count < Self.envelopeSides
     }
 
     @ViewBuilder
@@ -196,6 +321,75 @@ struct DocumentScanner: View {
         }
     }
 
+    /// The pages (or envelope sides) taken so far, newest at the end. Tapping a
+    /// page retakes it; the context menu removes it.
+    private var filmstrip: some View {
+        let shots = part == .pages ? pages : envelope
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(shots.enumerated()), id: \.offset) { index, image in
+                        filmstripTile(image, index: index)
+                            .id(index)
+                    }
+                }
+                .padding(.vertical, 8)
+                .padding(.trailing, 8)
+            }
+            .onChange(of: shots.count) { _, count in
+                withAnimation { proxy.scrollTo(count - 1, anchor: .trailing) }
+            }
+        }
+        .frame(height: 72)
+    }
+
+    private func filmstripTile(_ image: UIImage, index: Int) -> some View {
+        let isRetaking = part == .pages && retakingPage == index
+        let name = part == .pages ? "Page \(index + 1)" : (index == 0 ? "Envelope front" : "Envelope back")
+        return Button {
+            guard part == .pages else { return }
+            retakingPage = isRetaking ? nil : index
+        } label: {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 38, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(isRetaking ? Palette.airmailRed : Palette.paper.opacity(0.8), lineWidth: isRetaking ? 2.5 : 1))
+                .overlay(alignment: .topTrailing) {
+                    Text("\(index + 1)")
+                        .mailbagFont(.mono)
+                        .foregroundStyle(Palette.card)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Circle().fill(Palette.airmailRed))
+                        .offset(x: 6, y: -6)
+                }
+                .frame(minWidth: 44, minHeight: 56)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Remove", systemImage: "trash", role: .destructive) { remove(index) }
+        }
+        .accessibilityLabel(name)
+        .accessibilityHint(part == .pages ? (isRetaking ? "Stop retaking this page" : "Retake this page") : "")
+        .accessibilityAction(named: "Remove") { remove(index) }
+    }
+
+    private var doneButton: some View {
+        Button("Done", action: finishLetter)
+            .mailbagFont(.label)
+            .foregroundStyle(Palette.night)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(Palette.paper))
+            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .disabled(pages.isEmpty || isCapturing)
+            .opacity(pages.isEmpty ? 0.4 : 1)
+            .accessibilityHint(pages.isEmpty ? "Scan at least one page first" : "Finish with \(pages.count) \(pages.count == 1 ? "page" : "pages")")
+    }
+
     @ViewBuilder
     private var skipBackButton: some View {
         if front != nil, side == .back {
@@ -213,7 +407,7 @@ struct DocumentScanner: View {
 
     private var deniedMessage: some View {
         VStack(spacing: 16) {
-            Text("Mailbag needs the camera to scan postcards")
+            Text("Mailbag needs the camera to scan \(mode == .postcard ? "postcards" : "letters")")
                 .mailbagFont(.hint)
                 .foregroundStyle(Palette.paper)
                 .multilineTextAlignment(.center)
@@ -233,45 +427,89 @@ struct DocumentScanner: View {
     // MARK: Capture
 
     private func capture() {
-        guard !isCapturing else { return }
+        guard !isCapturing, mode == .postcard || canShoot else { return }
         isCapturing = true
         shotCount += 1
         withAnimation(.easeOut(duration: 0.05)) { flashOpacity = 0.7 }
         withAnimation(.easeIn(duration: 0.3).delay(0.05)) { flashOpacity = 0 }
 
         let capturedSide = side
+        let capturedPart = part
         let chosenLook = look.wrappedValue
+        // Letter pages and envelopes are always straightened; a postcard's back is left for Review.
+        let straighten = mode == .letter || capturedSide == .front
         Task {
             defer { isCapturing = false }
             guard let photo = await camera.capturePhoto() else { return }
             let page = await Task.detached(priority: .userInitiated) {
                 let upright = ImageProcessing.normalized(photo)
-                let card = capturedSide == .front ? (CardTrimmer.trimmed(upright) ?? upright) : upright
+                let card = straighten ? (CardTrimmer.trimmed(upright) ?? upright) : upright
                 return chosenLook.applied(to: card)
             }.value
-            switch capturedSide {
-            case .front:
-                front = page
-                side = .back
-            case .back:
-                finish(back: page)
+            switch mode {
+            case .postcard:
+                switch capturedSide {
+                case .front:
+                    front = page
+                    side = .back
+                case .back:
+                    finish(back: page)
+                }
+            case .letter:
+                store(page, as: capturedPart)
             }
+        }
+    }
+
+    private func store(_ page: UIImage, as capturedPart: LetterPart) {
+        switch capturedPart {
+        case .pages:
+            if let index = retakingPage, pages.indices.contains(index) {
+                pages[index] = page
+                retakingPage = nil
+            } else {
+                pages.append(page)
+            }
+        case .envelope:
+            guard envelope.count < Self.envelopeSides else { return }
+            envelope.append(page)
+            // Both sides in: back to the pages, unless there aren't any yet either way.
+            if envelope.count == Self.envelopeSides { part = .pages }
+        }
+    }
+
+    private func remove(_ index: Int) {
+        switch part {
+        case .pages:
+            guard pages.indices.contains(index) else { return }
+            pages.remove(at: index)
+            retakingPage = nil
+        case .envelope:
+            guard envelope.indices.contains(index) else { return }
+            envelope.remove(at: index)
         }
     }
 
     private func finish(back: UIImage?) {
         guard let front else { return }
         camera.stop()
-        onFinish(back.map { [front, $0] } ?? [front])
+        onFinishPostcard(back.map { [front, $0] } ?? [front])
+    }
+
+    private func finishLetter() {
+        guard !pages.isEmpty else { return }
+        camera.stop()
+        onFinishLetter(LetterScan(pages: pages, envelope: envelope))
     }
 }
 
 // MARK: - Pieces
 
 /// The round shutter, drawn like a postmark: a perforated outer ring around an
-/// airmail-red disc, with the side being captured written inside.
+/// airmail-red disc, with what's being captured written inside.
 private struct PostmarkShutter: View {
-    let side: PostcardSide
+    let label: String
+    let accessibilityLabel: String
     let isBusy: Bool
     let action: () -> Void
 
@@ -286,7 +524,7 @@ private struct PostmarkShutter: View {
                 Circle()
                     .strokeBorder(Palette.paper.opacity(0.85), lineWidth: 1.5)
                     .padding(15)
-                MonoLabel(side.title, color: Palette.paper)
+                MonoLabel(label, color: Palette.paper)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .padding(.horizontal, 20)
@@ -297,7 +535,7 @@ private struct PostmarkShutter: View {
         .buttonStyle(.plain)
         .disabled(isBusy)
         .opacity(isBusy ? 0.6 : 1)
-        .accessibilityLabel("Take picture of the \(side.title.lowercased())")
+        .accessibilityLabel(accessibilityLabel)
     }
 }
 

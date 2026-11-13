@@ -42,6 +42,9 @@ final class Postcard {
     /// True once the back has been searched for stamps, so cards aren't searched
     /// again every time the app opens (or after their stamps were removed).
     var stampsSearched: Bool = false
+    /// Set when this card was swapped with a pen pal. Such cards show only on that
+    /// pen pal's screen, never on the Mailbag pages, Stamps or the Countries map.
+    var penPal: PenPal?
 
     var direction: PostcardDirection {
         get { PostcardDirection(rawValue: directionRaw) ?? .received }

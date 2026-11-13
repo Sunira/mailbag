@@ -71,16 +71,33 @@ enum MailbagPage: String, CaseIterable, Hashable {
 /// "Move to" menu items for a postcard, shared by the grid's context menu and the Postcard screen.
 struct MoveToGroupMenuItems: View {
     let postcard: Postcard
+    @Query(filter: #Predicate<PenPal> { !$0.isArchived }, sort: \PenPal.name) private var penPals: [PenPal]
 
     var body: some View {
-        let current = CollectionFilter.group(of: postcard)
+        // A pen pal card isn't on any Mailbag page; moving it to one takes it back from the pen pal.
+        let current: CollectionFilter? = postcard.penPal == nil ? CollectionFilter.group(of: postcard) : nil
         ForEach(CollectionFilter.allCases, id: \.self) { group in
             Button {
-                withAnimation(.snappy) { group.move(postcard) }
+                withAnimation(.snappy) {
+                    postcard.penPal = nil
+                    group.move(postcard)
+                }
             } label: {
                 Label(group == current ? "\(group.title) (current)" : group.title, systemImage: group.moveSystemImage)
             }
             .disabled(group == current)
+        }
+        if !penPals.isEmpty {
+            Menu("Pen pal", systemImage: "envelope") {
+                ForEach(penPals) { penPal in
+                    Button {
+                        withAnimation(.snappy) { postcard.penPal = penPal }
+                    } label: {
+                        Text(postcard.penPal == penPal ? "\(penPal.name) (current)" : penPal.name)
+                    }
+                    .disabled(postcard.penPal == penPal)
+                }
+            }
         }
     }
 }
@@ -88,7 +105,8 @@ struct MoveToGroupMenuItems: View {
 /// Screen 1 of the design: the Mailbag.
 struct CollectionView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \Postcard.date, order: .reverse) private var postcards: [Postcard]
+    /// Cards swapped with a pen pal live only on that pen pal's screen.
+    @Query(filter: #Predicate<Postcard> { $0.penPal == nil }, sort: \Postcard.date, order: .reverse) private var postcards: [Postcard]
 
     @State private var page: MailbagPage = .received
     /// True while saved cards are being searched for stamps they don't have yet.
@@ -106,6 +124,17 @@ struct CollectionView: View {
     @State private var editingPostcard: Postcard?
     @State private var showingSettings = false
     @State private var showingCountries = false
+    /// Pen pals is pushed by value, not `isPresented`, so the pen pal and letter
+    /// screens pushed from it stay on the stack instead of popping straight back.
+    @State private var path = NavigationPath()
+    private enum Route: Hashable { case penPals }
+    @Query(filter: #Predicate<PenPal> { !$0.isArchived }) private var penPals: [PenPal]
+
+    /// Pen pals whose letter you haven't answered yet, for the badge on the envelope button.
+    private var repliesOwed: Int {
+        let now = Date.now
+        return penPals.filter { $0.status(now: now).section == .yourTurn }.count
+    }
     /// Set by the new-country moment's "See the map", acted on once Review closes.
     @State private var showMapAfterReview = false
 
@@ -162,7 +191,7 @@ struct CollectionView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(alignment: .leading, spacing: 0) {
                 AirmailStripe().frame(height: 8)
                 header
@@ -200,14 +229,17 @@ struct CollectionView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Postcard.self) { PostcardDetailView(postcard: $0) }
             .navigationDestination(isPresented: $showingCountries) { CountriesView() }
+            .navigationDestination(for: Route.self) { _ in PenPalsView() }
+            .navigationDestination(for: PenPal.self) { PenPalView(penPal: $0) }
+            .navigationDestination(for: Letter.self) { LetterView(letter: $0) }
         }
         .fullScreenCover(isPresented: $isScanning, onDismiss: beginReviewOfScan) {
-            DocumentScanner { pages in
+            DocumentScanner(onFinish: { pages in
                 scannedPages = pages
                 isScanning = false
-            } onCancel: {
+            }, onCancel: {
                 isScanning = false
-            }
+            })
         }
         .sheet(item: $draft, onDismiss: restartScanIfRequested) { draft in
             ReviewView(draft: draft, onRetake: {
@@ -252,11 +284,30 @@ struct CollectionView: View {
                     .font(MailbagTextStyle.wordmark.font(for: dynamicTypeSize, scale: wordmarkScale))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)  // room for three buttons at large text sizes
+                    .minimumScaleFactor(0.6)  // room for four buttons, at large text sizes too
                     .padding(.top, lerp(0, 6))
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer()
+            CircleIconButton(
+                systemName: "envelope",
+                accessibilityLabel: repliesOwed == 0 ? "Pen pals" : "Pen pals, \(repliesOwed) waiting on your reply",
+                visualSize: lerp(44, 32)
+            ) {
+                path.append(Route.penPals)
+            }
+            .overlay(alignment: .topTrailing) {
+                if repliesOwed > 0 {
+                    Text("\(repliesOwed)")
+                        .mailbagFont(.mono)
+                        .foregroundStyle(Palette.card)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Capsule().fill(Palette.airmailRed))
+                        .offset(x: -2, y: 2)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.top, lerp(4, 0))
             CircleIconButton(systemName: "globe.europe.africa", accessibilityLabel: "Countries map", visualSize: lerp(44, 32)) {
                 showingCountries = true
             }

@@ -1,0 +1,359 @@
+import SwiftUI
+import SwiftData
+
+/// One letter: swipe through its pages, see the envelope, read and edit the transcript.
+struct LetterView: View {
+    @Bindable var letter: Letter
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    @State private var pageIndex = 0
+    @State private var zooming: ZoomTarget?
+    @State private var confirmingDelete = false
+    @State private var editingDates = false
+    @FocusState private var transcriptFocused: Bool
+
+    private struct ZoomTarget: Identifiable {
+        let id = UUID()
+        let images: [UIImage]
+        let start: Int
+        let titles: [String]
+    }
+
+    private var pages: [LetterPage] { letter.sortedPages }
+    private var name: String { letter.penPal?.firstName ?? "your pen pal" }
+
+    var body: some View {
+        let pages = self.pages
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                pager(pages)
+                filmstrip(pages)
+                    .padding(.top, 12)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(letter.direction == .received ? "From \(name)" : "To \(name)")
+                        .mailbagFont(.title)
+                        .foregroundStyle(Palette.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    MonoLabel(dateLine)
+                    Button("Change dates") { editingDates = true }
+                        .mailbagFont(.label)
+                        .foregroundStyle(Palette.airmailBlue)
+                        .frame(minHeight: 44)
+                }
+                .padding(.top, 20)
+
+                transcript
+                    .padding(.top, 12)
+
+                if letter.direction == .sent, letter.receivedDate == nil {
+                    Button("Mark as arrived today") {
+                        letter.receivedDate = .now
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .padding(.top, 20)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 32)
+        }
+        .background(Palette.paper.ignoresSafeArea())
+        .scrollDismissesKeyboard(.interactively)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                MonoLabel("\(letter.pageCount) \(letter.pageCount == 1 ? "page" : "pages")", color: Palette.ink)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if let image = currentImage {
+                        ShareLink(item: Image(uiImage: image), preview: SharePreview("Page \(pageIndex + 1)", image: Image(uiImage: image))) {
+                            Label("Share this page", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button("Rotate this page", systemImage: "rotate.right") {
+                        Task { await rotateCurrentPage() }
+                    }
+                    Divider()
+                    Button("Delete letter", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More")
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { transcriptFocused = false }
+            }
+        }
+        .confirmationDialog("Delete this letter?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete letter and pages", role: .destructive) {
+                modelContext.delete(letter)
+                try? modelContext.save()
+                dismiss()
+            }
+        } message: {
+            Text("Every scanned page of it is deleted too.")
+        }
+        .fullScreenCover(item: $zooming) { target in
+            PageZoomViewer(images: target.images, titles: target.titles, index: target.start)
+        }
+        .sheet(isPresented: $editingDates) {
+            LetterDatesView(letter: letter)
+                .presentationDetents([.medium])
+        }
+    }
+
+    private var dateLine: String {
+        let direction = letter.direction == .received ? "Received" : "Sent"
+        var parts = ["\(direction) · \(letter.date.formatted(date: .abbreviated, time: .omitted))"]
+        if let days = Correspondence.transitDays(letter.exchange) {
+            parts.append("\(days) \(days == 1 ? "day" : "days") en route")
+        } else if letter.direction == .sent, letter.receivedDate == nil {
+            parts.append("Not arrived yet")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var currentImage: UIImage? {
+        let pages = self.pages
+        guard pages.indices.contains(pageIndex) else { return nil }
+        return pages[pageIndex].imageData.flatMap(UIImage.init(data:))
+    }
+
+    // MARK: Sections
+
+    private func pager(_ pages: [LetterPage]) -> some View {
+        TabView(selection: $pageIndex) {
+            ForEach(Array(pages.enumerated()), id: \.element.persistentModelID) { index, page in
+                PageImage(page: page)
+                    .rotationEffect(.degrees(index.isMultiple(of: 2) ? -1.5 : 1.2))
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 18)
+                    .onTapGesture { zoom(from: index) }
+                    .accessibilityLabel("Page \(index + 1) of \(pages.count)")
+                    .accessibilityHint("Opens it full screen")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { zoom(from: index) }
+                    .tag(index)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .frame(height: 420)
+        .overlay(alignment: .bottom) {
+            if pages.count > 1 {
+                MonoLabel("Page \(pageIndex + 1) of \(pages.count)", color: Palette.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Palette.paper)
+            }
+        }
+    }
+
+    private func filmstrip(_ pages: [LetterPage]) -> some View {
+        HStack(spacing: 10) {
+            ForEach(Array(pages.enumerated()), id: \.element.persistentModelID) { index, page in
+                let isCurrent = index == pageIndex
+                Button {
+                    withAnimation(.snappy) { pageIndex = index }
+                } label: {
+                    Group {
+                        if let thumbnail = page.thumbnail {
+                            Image(uiImage: thumbnail).resizable().scaledToFill()
+                        } else {
+                            Palette.card
+                        }
+                    }
+                    .frame(width: 40, height: 54)
+                    .clipped()
+                    .overlay(Rectangle().strokeBorder(isCurrent ? Palette.ink : Palette.rule, lineWidth: isCurrent ? 2 : 1.5))
+                    .frame(minWidth: 44, minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Page \(index + 1)")
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            }
+            if letter.envelopeFrontData != nil {
+                Button(action: zoomEnvelope) {
+                    MonoLabel("Env", color: Palette.ink)
+                        .frame(width: 64, height: 46)
+                        .background(AirmailFrame { Color.clear })
+                        .frame(minHeight: 56)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Envelope")
+                .accessibilityHint("Opens the envelope full screen")
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var transcript: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                MonoLabel("Transcript")
+                Spacer()
+                MonoLabel("Tap to edit")
+            }
+            TextField("Nothing read yet. Type it here if you like.", text: $letter.transcript, axis: .vertical)
+                .mailbagFont(.message)
+                .foregroundStyle(letter.direction == .received ? Palette.airmailBlue : Palette.ink)
+                .focused($transcriptFocused)
+                .accessibilityLabel("Transcript")
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.card))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.hairline, lineWidth: 1))
+    }
+
+    // MARK: Actions
+
+    private func zoom(from index: Int) {
+        let images = pages.compactMap { $0.imageData.flatMap(UIImage.init(data:)) }
+        guard !images.isEmpty else { return }
+        zooming = ZoomTarget(images: images, start: min(index, images.count - 1), titles: images.indices.map { "Page \($0 + 1)" })
+    }
+
+    private func zoomEnvelope() {
+        let sides = [letter.envelopeFrontData, letter.envelopeBackData].compactMap { $0.flatMap(UIImage.init(data:)) }
+        guard !sides.isEmpty else { return }
+        zooming = ZoomTarget(images: sides, start: 0, titles: ["Envelope front", "Envelope back"])
+    }
+
+    private func rotateCurrentPage() async {
+        let pages = self.pages
+        guard pages.indices.contains(pageIndex), let data = pages[pageIndex].imageData else { return }
+        let page = pages[pageIndex]
+        let maxEdge = ScanSize.current.longEdge
+        let (stored, thumbnail) = await Task.detached(priority: .userInitiated) { () -> (Data?, Data?) in
+            guard let image = UIImage(data: data) else { return (nil, nil) }
+            let turned = ImageProcessing.rotated(image, quarterTurns: 1)
+            return (ImageProcessing.storageData(for: turned, maxDimension: maxEdge), ImageProcessing.thumbnailData(for: turned))
+        }.value
+        guard let stored else { return }
+        page.imageData = stored
+        page.thumbnailData = thumbnail
+        page.imageRevision += 1
+    }
+}
+
+/// A page scan drawn like paper lying on the table. Decodes off the main actor
+/// and reloads when the page is rotated.
+private struct PageImage: View {
+    let page: LetterPage
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Rectangle().fill(Palette.card).aspectRatio(210.0 / 297.0, contentMode: .fit)
+            }
+        }
+        .shadow(color: Palette.ink.opacity(0.18), radius: 12, y: 8)
+        .task(id: page.imageRevision) {
+            let data = page.imageData
+            image = await Task.detached(priority: .userInitiated) { data.flatMap(UIImage.init(data:)) }.value
+        }
+    }
+}
+
+/// Full-screen pages: pinch or double-tap to zoom, swipe between pages.
+private struct PageZoomViewer: View {
+    let images: [UIImage]
+    let titles: [String]
+    @State var index: Int
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $index) {
+                ForEach(images.indices, id: \.self) { i in
+                    ZoomableImage(image: images[i])
+                        .ignoresSafeArea()
+                        .tag(i)
+                        .accessibilityLabel(titles.indices.contains(i) ? titles[i] : "Page \(i + 1)")
+                        .accessibilityHint("Pinch or double-tap to zoom")
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .always : .never))
+            .ignoresSafeArea()
+
+            HStack {
+                MonoLabel(titles.indices.contains(index) ? titles[index] : "", color: .white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color.white))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+        .statusBarHidden()
+        .accessibilityAction(.escape) { dismiss() }
+    }
+}
+
+/// Change when a letter was posted and when it arrived.
+private struct LetterDatesView: View {
+    @Bindable var letter: Letter
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                MonoLabel("Dates")
+                Spacer()
+                Button("Done") { dismiss() }
+                    .mailbagFont(.label)
+                    .frame(minHeight: 44)
+            }
+            row("Posted", date: $letter.sentDate)
+            row("Arrived", date: $letter.receivedDate)
+            Spacer()
+        }
+        .padding(24)
+        .background(Palette.paper.ignoresSafeArea())
+    }
+
+    private func row(_ title: String, date: Binding<Date?>) -> some View {
+        HStack {
+            Toggle(isOn: Binding { date.wrappedValue != nil } set: { date.wrappedValue = $0 ? (date.wrappedValue ?? .now) : nil }) {
+                Text(title).mailbagFont(.body).foregroundStyle(Palette.ink)
+            }
+            .toggleStyle(.switch)
+            .tint(Palette.airmailBlue)
+            .fixedSize()
+            Spacer()
+            if let value = date.wrappedValue {
+                DatePicker(title, selection: Binding { value } set: { date.wrappedValue = $0 }, in: ...Date.now, displayedComponents: .date)
+                    .labelsHidden()
+            } else {
+                Text("Not known").mailbagFont(.caption).foregroundStyle(Palette.inkMuted)
+            }
+        }
+        .frame(minHeight: 48)
+    }
+}

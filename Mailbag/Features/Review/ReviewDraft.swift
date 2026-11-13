@@ -241,6 +241,10 @@ final class ReviewDraft: Identifiable {
         if readsThisSide { await refreshReading() }
     }
 
+    /// Set when the card was scanned from a pen pal's screen; it's then filed with them
+    /// instead of in the Mailbag.
+    var penPal: PenPal?
+
     func makePostcard() -> Postcard {
         Postcard(
             postcrossingID: postcrossingID.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),

@@ -3,7 +3,8 @@ import SwiftData
 
 /// The world map: every country cards have come from, or gone to.
 struct CountriesView: View {
-    @Query(sort: \Postcard.date) private var postcards: [Postcard]
+    /// Cards swapped with a pen pal stay off the map; they live on the pen pal's screen.
+    @Query(filter: #Predicate<Postcard> { $0.penPal == nil }, sort: \Postcard.date) private var postcards: [Postcard]
     @State private var direction: PostcardDirection = .received
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
