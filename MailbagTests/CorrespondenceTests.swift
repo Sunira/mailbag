@@ -38,6 +38,13 @@ struct CorrespondenceTests {
         #expect(Correspondence.status(of: [received(1), sent(5)], now: day(18), calendar: calendar) == .onItsWay(day: 14))
     }
 
+    @Test("Your first letter to a new pen pal is on its way, under On its way")
+    func firstLetterIsYours() {
+        let status = Correspondence.status(of: [sent(3)], now: day(7), calendar: calendar)
+        #expect(status == .onItsWay(day: 5))
+        #expect(status.section == .onItsWay)
+    }
+
     @Test("After 60 days, or once it arrived, it's quiet")
     func quiet() {
         #expect(Correspondence.status(of: [sent(0)], now: day(60), calendar: calendar) == .quiet)

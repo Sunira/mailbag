@@ -167,13 +167,13 @@ struct LetterReviewView: View {
 
     private var directionField: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MonoLabel("Which way")
+            MonoLabel("Whose letter")
             PillPicker(
                 options: PostcardDirection.allCases,
                 selection: Binding { draft.direction } set: { draft.setDirection($0) }
             ) { direction in
-                let name = draft.penPal?.firstName ?? "them"
-                return direction == .received ? "From \(name)" : "To \(name)"
+                guard direction == .received else { return "My letter" }
+                return draft.penPal.map { "\($0.firstName)’s letter" } ?? "Their letter"
             }
         }
     }

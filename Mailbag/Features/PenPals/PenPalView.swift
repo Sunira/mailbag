@@ -58,7 +58,7 @@ struct PenPalView: View {
                         .padding(.top, 16)
                 }
                 if items.isEmpty {
-                    Text("Scan \(penPal.firstName)’s letters and yours, and they’ll line up here, back and forth.")
+                    Text("Start with your own letter to \(penPal.firstName) or with theirs. Every letter lines up here, back and forth.")
                         .mailbagFont(.body)
                         .foregroundStyle(Palette.inkMuted)
                         .multilineTextAlignment(.center)
@@ -267,8 +267,11 @@ struct PenPalView: View {
         Menu {
             Button("Edit", systemImage: "pencil") { editing = true }
             Button("Scan a postcard", systemImage: "camera") { startPostcardScan() }
-            Button("Import a letter from Photos", systemImage: "photo.on.rectangle") {
-                scanRequest = LetterScanRequest(penPal: penPal, fromPhotos: true)
+            Button("Import my letter from Photos", systemImage: "photo.on.rectangle") {
+                scanRequest = LetterScanRequest(penPal: penPal, direction: .sent, fromPhotos: true)
+            }
+            Button("Import their letter from Photos", systemImage: "photo.on.rectangle") {
+                scanRequest = LetterScanRequest(penPal: penPal, direction: .received, fromPhotos: true)
             }
             Button(penPal.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") {
                 penPal.isArchived.toggle()
@@ -285,24 +288,42 @@ struct PenPalView: View {
         .accessibilityLabel("More")
     }
 
+    /// Two scan buttons, mine and theirs, so the direction is always a clear choice.
+    /// The likelier one is red: yours when it's your turn or nothing has been sent yet.
     private func scanBar(status: CorrespondenceStatus) -> some View {
-        // When it's your turn the banner offers the reply, so this one defaults to their next letter.
-        let direction: PostcardDirection = {
-            if case .yourTurn = status { return .sent }
-            return .received
+        let mineIsLikelier: Bool = {
+            switch status {
+            case .yourTurn, .new: true
+            case .onItsWay, .quiet: false
+            }
         }()
-        return Button {
-            scanRequest = LetterScanRequest(penPal: penPal, direction: direction)
-        } label: {
-            Label(direction == .sent ? "Scan a letter to \(penPal.firstName)" : "Scan a letter from \(penPal.firstName)", systemImage: "camera")
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+        return HStack(spacing: 12) {
+            scanButton("My letter", direction: .sent, primary: mineIsLikelier,
+                       accessibilityLabel: "Scan my letter to \(penPal.firstName)")
+            scanButton("Their letter", direction: .received, primary: !mineIsLikelier,
+                       accessibilityLabel: "Scan \(penPal.firstName)’s letter")
         }
-        .buttonStyle(PrimaryButtonStyle())
         .padding(.horizontal, 24)
         .padding(.top, 12)
         .padding(.bottom, 8)
         .background(Palette.paper.opacity(0.94))
+    }
+
+    @ViewBuilder
+    private func scanButton(_ title: String, direction: PostcardDirection, primary: Bool, accessibilityLabel: String) -> some View {
+        let button = Button {
+            scanRequest = LetterScanRequest(penPal: penPal, direction: direction)
+        } label: {
+            Label(title, systemImage: "camera")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .accessibilityLabel(accessibilityLabel)
+        if primary {
+            button.buttonStyle(PrimaryButtonStyle())
+        } else {
+            button.buttonStyle(OutlineButtonStyle())
+        }
     }
 
     // MARK: Actions

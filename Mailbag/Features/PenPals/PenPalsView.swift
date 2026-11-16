@@ -7,6 +7,8 @@ struct PenPalsView: View {
     @State private var addingPenPal = false
     @State private var scanRequest: LetterScanRequest?
     @State private var showingArchived = false
+    /// Set by the bottom bar's buttons: ask whose letter it is, then scan (or import, when true).
+    @State private var askingWhoseLetter: Bool?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private struct Row: Identifiable {
@@ -57,6 +59,7 @@ struct PenPalsView: View {
                                 self.row(row.penPal, status: row.status)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu { scanMenu(for: row.penPal) }
                         }
                     }
                 }
@@ -73,6 +76,7 @@ struct PenPalsView: View {
                         ForEach(archived) { penPal in
                             NavigationLink(value: penPal) { row(penPal, status: penPal.status(now: now)) }
                                 .buttonStyle(.plain)
+                                .contextMenu { scanMenu(for: penPal) }
                                 .opacity(0.7)
                         }
                     }
@@ -96,6 +100,16 @@ struct PenPalsView: View {
         }
         .sheet(isPresented: $addingPenPal) { PenPalEditView(penPal: nil) }
         .letterScanFlow($scanRequest)
+    }
+
+    @ViewBuilder
+    private func scanMenu(for penPal: PenPal) -> some View {
+        Button("Scan my letter to \(penPal.firstName)", systemImage: "camera") {
+            scanRequest = LetterScanRequest(penPal: penPal, direction: .sent)
+        }
+        Button("Scan \(penPal.firstName)’s letter", systemImage: "camera") {
+            scanRequest = LetterScanRequest(penPal: penPal, direction: .received)
+        }
     }
 
     private func color(for section: CorrespondenceStatus.Section) -> Color {
@@ -149,7 +163,7 @@ struct PenPalsView: View {
     private var scanBar: some View {
         HStack(spacing: 12) {
             Button {
-                scanRequest = LetterScanRequest(fromPhotos: true)
+                askingWhoseLetter = true
             } label: {
                 Image(systemName: "photo.on.rectangle")
                     .font(.system(size: 19, weight: .semibold))
@@ -163,7 +177,7 @@ struct PenPalsView: View {
             .accessibilityLabel("Import a letter from Photos")
 
             Button {
-                scanRequest = LetterScanRequest()
+                askingWhoseLetter = false
             } label: {
                 Label("Scan a letter", systemImage: "camera")
             }
@@ -173,5 +187,19 @@ struct PenPalsView: View {
         .padding(.top, 12)
         .padding(.bottom, 8)
         .background(Palette.paper.opacity(0.94))
+        // On the bar, so the question points at the buttons that asked it.
+        .confirmationDialog(
+            "Whose letter is it?",
+            isPresented: Binding { askingWhoseLetter != nil } set: { if !$0 { askingWhoseLetter = nil } },
+            titleVisibility: .visible,
+            presenting: askingWhoseLetter
+        ) { fromPhotos in
+            Button("My letter to a pen pal") {
+                scanRequest = LetterScanRequest(direction: .sent, fromPhotos: fromPhotos)
+            }
+            Button("A letter from a pen pal") {
+                scanRequest = LetterScanRequest(direction: .received, fromPhotos: fromPhotos)
+            }
+        }
     }
 }
