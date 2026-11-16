@@ -181,6 +181,50 @@ struct CardzillaIDTests {
         #expect(reading.countryName(for: .sent) == CardID.countryName(for: "US"))
     }
 
+    @Test("A sent card's country is read from the end of the address")
+    func addressCountry() {
+        let line = { (text: String, x: CGFloat, y: CGFloat) in RecognizedLine(text: text, box: CGRect(x: x, y: y, width: 0.35, height: 0.05)) }
+        let reading = PostcrossingParser.parse([
+            line("US-12999640", 0.05, 0.9),
+            line("Hello from Seattle!", 0.05, 0.6),
+            line("Anna Schmidt", 0.55, 0.5),
+            line("Hauptstr. 12", 0.55, 0.42),
+            line("10115 Berlin", 0.55, 0.34),
+            line("GERMANY", 0.55, 0.26),
+        ])
+        #expect(reading.recipientCountryCode == "DE")
+        #expect(reading.countryName(for: .sent) == CardID.countryName(for: "DE"))
+        #expect(reading.countryName(for: .received) == CardID.countryName(for: "US"))
+    }
+
+    @Test("Address country lines in other languages, and states that look like codes")
+    func addressCountryLines() {
+        #expect(PostcrossingParser.countryCode(inAddressLine: "Deutschland") == "DE")
+        #expect(PostcrossingParser.countryCode(inAddressLine: "RUSSIA / РОССИЯ") == "RU")
+        #expect(PostcrossingParser.countryCode(inAddressLine: "U.S.A.") == "US")
+        #expect(PostcrossingParser.countryCode(inAddressLine: "The Netherlands") == "NL")
+        #expect(PostcrossingParser.countryCode(inAddressLine: "CA") == nil)
+        #expect(PostcrossingParser.countryCode(inAddressLine: "Springfield, IL 62704") == nil)
+    }
+
+    @Test("A sent card with no country in the address stays in the sender's country")
+    func sentFallsBackHome() {
+        #expect(CardID.countryCode(for: .sent, id: "US-12999640", senderCode: "US", addressCode: nil) == "US")
+        #expect(CardID.countryCode(for: .sent, id: "US-12999640", senderCode: "US", addressCode: "JP") == "JP")
+        #expect(CardID.countryCode(for: .sent, id: "DE-12345-FR", senderCode: "DE", addressCode: "JP") == "FR")
+        #expect(CardID.countryCode(for: .sent, id: nil, senderCode: nil, addressCode: nil, homeRegion: "us") == "US")
+        #expect(CardID.countryCode(for: .sent, id: nil, senderCode: nil, addressCode: nil, homeRegion: nil) == nil)
+    }
+
+    @Test("The AI's recipient country is tidied")
+    func aiRecipient() throws {
+        let reading = try AIReading.parse(#"{"postcrossing_id": "US-12999640", "country_code": "US", "recipient_country_code": "jp", "message": ""}"#)
+        #expect(reading.recipientCountryCode == "JP")
+        #expect(reading.countryName(for: .sent) == CardID.countryName(for: "JP"))
+        let unknown = try AIReading.parse(#"{"postcrossing_id": null, "country_code": null, "recipient_country_code": "XX1", "message": ""}"#)
+        #expect(unknown.recipientCountryCode == nil)
+    }
+
     @Test("The AI's Cardzilla IDs are tidied the same way")
     func aiCardzilla() throws {
         let reading = try AIReading.parse(#"{"postcrossing_id": "de – 12345 – US", "country_code": null, "message": ""}"#)

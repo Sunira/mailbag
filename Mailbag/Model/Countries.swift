@@ -6,10 +6,16 @@ enum CountryCode {
     /// The code for a country name (in the phone's language or English), a common
     /// alternative name, or a code typed as-is. Nil for blanks and typos.
     static func code(for name: String) -> String? {
+        code(for: name, includingPostalLanguages: false)
+    }
+
+    /// - Parameter includingPostalLanguages: also match names in the languages addresses
+    ///   are often written in ("Deutschland", "España", "Россия"), for reading the back.
+    static func code(for name: String, includingPostalLanguages: Bool) -> String? {
         let key = folded(name)
         guard !key.isEmpty else { return nil }
         if key.count == 2, CardID.isCountryCode(key) { return key.uppercased() }
-        return table[key]
+        return table[key] ?? (includingPostalLanguages ? postalTable[key] : nil)
     }
 
     /// The name to show for a code, in the phone's language.
@@ -36,9 +42,26 @@ enum CountryCode {
         "the netherlands": "NL", "uae": "AE", "swaziland": "SZ", "macedonia": "MK",
     ]
 
-    private static let table: [String: String] = {
+    private static let table: [String: String] = names(in: [Locale.current, Locale(identifier: "en_US")], aliases: aliases)
+
+    /// Names in languages addresses are commonly written in, kept apart so a typed
+    /// Country field only ever matches the phone's language and English.
+    private static let postalTable: [String: String] = names(
+        in: ["de", "fr", "es", "it", "nl", "pt", "ru", "uk", "pl", "cs", "fi", "sv", "da", "nb", "zh", "ja", "ko", "tr", "el", "hu", "lt", "lv", "et", "be", "ro", "hr", "sk", "sl", "bg", "id", "th", "vi"]
+            .map(Locale.init(identifier:)),
+        aliases: [
+            "brd": "DE", "rossiya": "RU", "rossija": "RU", "nippon": "JP", "nihon": "JP",
+            "suomi": "FI", "eesti": "EE", "lietuva": "LT", "latvija": "LV", "polska": "PL",
+            "cesko": "CZ", "magyarorszag": "HU", "hellas": "GR", "schweiz": "CH", "suisse": "CH",
+            "svizzera": "CH", "helvetia": "CH", "belgie": "BE", "belgique": "BE", "nederland": "NL",
+            "oesterreich": "AT", "osterreich": "AT", "deutschland": "DE", "espana": "ES", "italia": "IT",
+            "sverige": "SE", "danmark": "DK", "norge": "NO", "island": "IS", "zhongguo": "CN",
+            "u.s.a": "US", "u.s.a.": "US", "u.k": "GB", "u.k.": "GB", "united kingdom of great britain and northern ireland": "GB",
+        ]
+    )
+
+    private static func names(in locales: [Locale], aliases: [String: String]) -> [String: String] {
         var table: [String: String] = [:]
-        let locales = [Locale.current, Locale(identifier: "en_US")]
         for region in Locale.Region.isoRegions {
             let code = region.identifier
             guard code.count == 2, code.allSatisfy(\.isLetter) else { continue }
@@ -50,7 +73,7 @@ enum CountryCode {
         }
         for (alias, code) in aliases { table[folded(alias)] = code }
         return table
-    }()
+    }
 }
 
 /// One country on the map screen: how many cards, and when the first one came (or went).

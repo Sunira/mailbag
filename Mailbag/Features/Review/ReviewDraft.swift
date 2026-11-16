@@ -52,6 +52,8 @@ final class ReviewDraft: Identifiable {
     /// What the last OCR pass filled in, so a re-read after rotating the back can
     /// replace its own guesses without touching anything the user typed.
     private var autoFilled = (id: "", country: "", message: "")
+    /// The country read from the address, kept so switching to Sent can use it.
+    private var addressCountryCode: String?
 
     init(front: UIImage, back: UIImage?) {
         self.front = front
@@ -104,6 +106,7 @@ final class ReviewDraft: Identifiable {
         let lines = await TextRecognizer.lines(in: image)
         readLines = lines
         let result = PostcrossingParser.parse(lines, isPortrait: ImageProcessing.isPortrait(image))
+        addressCountryCode = result.recipientCountryCode
 
         if isUntouched(postcrossingID, autoFilled.id), let id = result.postcrossingID {
             postcrossingID = id
@@ -150,12 +153,14 @@ final class ReviewDraft: Identifiable {
     /// Uses the AI's reading for every field the user hasn't typed into.
     /// It replaces on-device guesses, since it's the better reader.
     func apply(_ reading: AIReading) {
+        if let code = reading.recipientCountryCode { addressCountryCode = code }
         if let id = reading.postcrossingID, isUntouched(postcrossingID, autoFilled.id) {
             postcrossingID = id
             autoFilled.id = id
             idWasDetected = true
         }
-        if let name = reading.countryName(for: direction), isUntouched(country, autoFilled.country) {
+        let code = CardID.countryCode(for: direction, id: reading.postcrossingID ?? postcrossingID, senderCode: reading.countryCode, addressCode: addressCountryCode)
+        if let name = code.flatMap(CardID.countryName(for:)), isUntouched(country, autoFilled.country) {
             country = name
             autoFilled.country = name
         }
@@ -180,7 +185,8 @@ final class ReviewDraft: Identifiable {
         let reading = RecognizedPostcard(
             postcrossingID: postcrossingID.isEmpty ? nil : postcrossingID,
             countryCode: CardID.senderCountryCode(in: postcrossingID),
-            message: ""
+            message: "",
+            recipientCountryCode: addressCountryCode
         )
         let name = reading.countryName(for: direction) ?? ""
         country = name

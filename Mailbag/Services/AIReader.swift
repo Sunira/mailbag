@@ -65,23 +65,24 @@ struct AIReading: Equatable, Sendable, Decodable {
     var postcrossingID: String?
     var countryCode: String?
     var message: String?
+    /// The country at the end of the recipient's address.
+    var recipientCountryCode: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case postcrossingID = "postcrossing_id"
         case countryCode = "country_code"
         case message
+        case recipientCountryCode = "recipient_country_code"
     }
 
     var countryName: String? {
         countryCode.flatMap(CardID.countryName(for:))
     }
 
-    /// Sender for received cards, recipient for sent ones (only Cardzilla IDs name the recipient).
+    /// Sender for received cards, recipient for sent ones.
     func countryName(for direction: PostcardDirection) -> String? {
-        switch direction {
-        case .received: countryName
-        case .sent: postcrossingID.flatMap(CardID.recipientCountryCode(in:)).flatMap(CardID.countryName(for:))
-        }
+        CardID.countryCode(for: direction, id: postcrossingID, senderCode: countryCode, addressCode: recipientCountryCode)
+            .flatMap(CardID.countryName(for:))
     }
 
     /// Pulls the JSON object out of the model's reply (tolerating code fences or a
@@ -100,6 +101,9 @@ struct AIReading: Equatable, Sendable, Decodable {
             reading.countryCode = String(id.prefix(2))
         }
         reading.countryCode = reading.countryCode?.uppercased()
+        reading.recipientCountryCode = reading.recipientCountryCode
+            .map { $0.uppercased() }
+            .flatMap { CardID.isCountryCode($0) ? $0 : nil }
         reading.message = reading.message?.trimmingCharacters(in: .whitespacesAndNewlines)
         return reading
     }
@@ -136,10 +140,11 @@ struct AIReader: Sendable {
 
     static let prompt = """
     This is the back of a postcard, often a Postcrossing card. Reply with only a JSON object, no other text:
-    {"postcrossing_id": string or null, "country_code": string or null, "message": string}
+    {"postcrossing_id": string or null, "country_code": string or null, "recipient_country_code": string or null, "message": string}
 
     - postcrossing_id: the card's ID if there is one, exactly as written, in one of two formats: a Postcrossing ID is two letters, a hyphen, then digits (e.g. "DE-1234567"); a Cardzilla ID is two letters, a hyphen, digits, a hyphen, then two more letters (e.g. "DE-12345-US"). Otherwise null.
     - country_code: the sender's country as an ISO 3166-1 alpha-2 code. Use the ID's first two letters if there is an ID; otherwise judge from the stamps, postmark or message. Null if unsure.
+    - recipient_country_code: the country the card is addressed to, as an ISO 3166-1 alpha-2 code, from the country written at the end of the recipient's address (in any language). Null if the address names no country.
     - message: only the personal message the sender wrote, transcribed exactly as written, in its original language and spelling, with paragraph breaks as \\n. Leave out the recipient's name and address, the ID, stamps, postmarks, and anything printed on the card (publisher, printer, photographer credits, captions, "Post Card" headings, website addresses). Write [?] for a word you can't read. Use "" if there is no message.
     """
 

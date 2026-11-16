@@ -15,6 +15,8 @@ struct RecognizedPostcard: Sendable, Equatable {
     /// The sender's country: the ID's first two letters.
     var countryCode: String?
     var message: String
+    /// The country written at the end of the address, if one was read.
+    var recipientCountryCode: String? = nil
 
     static let empty = RecognizedPostcard(postcrossingID: nil, countryCode: nil, message: "")
 
@@ -24,12 +26,10 @@ struct RecognizedPostcard: Sendable, Equatable {
     }
 
     /// The country to show for a card going this way: the sender for received cards,
-    /// the recipient for sent ones (only Cardzilla IDs name the recipient).
+    /// the recipient for sent ones (see `CardID.countryCode(for:id:senderCode:addressCode:)`).
     func countryName(for direction: PostcardDirection) -> String? {
-        switch direction {
-        case .received: countryName
-        case .sent: postcrossingID.flatMap(CardID.recipientCountryCode(in:)).flatMap(CardID.countryName(for:))
-        }
+        CardID.countryCode(for: direction, id: postcrossingID, senderCode: countryCode, addressCode: recipientCountryCode)
+            .flatMap(CardID.countryName(for:))
     }
 }
 
@@ -80,6 +80,23 @@ enum CardID {
     /// Only Cardzilla IDs carry the recipient's country (the last two letters).
     static func recipientCountryCode(in id: String) -> String? {
         kind(of: id) == .cardzilla ? String(id.uppercased().suffix(2)) : nil
+    }
+
+    /// The country a card's Country field means: who sent it (received cards) or where it
+    /// went (sent cards). A sent card goes to the Cardzilla ID's recipient, else the country
+    /// at the end of the address; with neither it stays home, so it's the sender's own
+    /// country (the ID's prefix, which is yours on a card you sent, or the phone's region).
+    static func countryCode(for direction: PostcardDirection, id: String?, senderCode: String?, addressCode: String?, homeRegion: String? = Locale.current.region?.identifier) -> String? {
+        let id = id?.trimmingCharacters(in: .whitespaces) ?? ""
+        switch direction {
+        case .received:
+            return senderCode ?? senderCountryCode(in: id)
+        case .sent:
+            if let code = recipientCountryCode(in: id) { return code }
+            if let addressCode { return addressCode }
+            if let code = senderCode ?? senderCountryCode(in: id) { return code }
+            return homeRegion.flatMap { isCountryCode($0) ? $0.uppercased() : nil }
+        }
     }
 
     /// "Postcrossing ID", "Cardzilla ID", or "Postcard ID" while it's still unrecognizable.
@@ -208,8 +225,34 @@ enum PostcrossingParser {
         return RecognizedPostcard(
             postcrossingID: id,
             countryCode: id.map { String($0.prefix(2)) },
-            message: bodyLines.joined(separator: " ")
+            message: bodyLines.joined(separator: " "),
+            recipientCountryCode: addressCountryCode(in: messageLines, isPortrait: isPortrait)
         )
+    }
+
+    /// The country an address ends with: the lowest line on the address side (right half,
+    /// or bottom half of a portrait back) that is a country's name, in English, the phone's
+    /// language or a few common postal languages ("GERMANY", "Deutschland", "USA",
+    /// "Japan / 日本"). Bare two-letter codes don't count, since "CA" or "IN" in an
+    /// address is usually a state.
+    static func addressCountryCode(in lines: [RecognizedLine], isPortrait: Bool) -> String? {
+        let addressSide = lines
+            .filter { isPortrait ? $0.box.midY < 0.55 : $0.box.midX > 0.45 }
+            .sorted { $0.box.minY < $1.box.minY }  // bottom to top
+        for line in addressSide {
+            if let code = countryCode(inAddressLine: line.text) { return code }
+        }
+        return nil
+    }
+
+    static func countryCode(inAddressLine text: String) -> String? {
+        let parts = [text] + text.split(whereSeparator: { "/|,–—".contains($0) }).map(String.init)
+        for part in parts {
+            let name = part.trimmingCharacters(in: CharacterSet.letters.inverted)
+            guard name.count > 2 || name.uppercased() == "UK" else { continue }
+            if let code = CountryCode.code(for: name, includingPostalLanguages: true) { return code }
+        }
+        return nil
     }
 
     /// A line counts as inside a chosen area when at least half of it is.
