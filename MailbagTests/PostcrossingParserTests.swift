@@ -146,6 +146,21 @@ struct CardzillaIDTests {
         #expect(script.hasSuffix("})(\"\\/9j\\/AA==\", \"DE-12-US.jpg\");"))
     }
 
+    @Test("The photo script falls back to the page's one image file field")
+    func attachScriptFallback() {
+        let script = RegisterForm.attachScript(base64JPEG: "/9j/AA==", filename: "US-12999640.jpg")
+        #expect(script.contains("getElementById('upload_traveling_postcard_file')"))
+        #expect(script.contains("querySelectorAll('input[type=file]')"))
+        #expect(script.contains("input[type=password]"))
+    }
+
+    @Test("Only Postcrossing IDs get a travelling-card upload page")
+    func uploadURLs() {
+        #expect(CardID.uploadURL(for: " us-12999640 ")?.absoluteString == "https://www.postcrossing.com/travelingpostcard/US-12999640/upload")
+        #expect(CardID.uploadURL(for: "DE-12345-US") == nil)
+        #expect(CardID.uploadURL(for: "") == nil)
+    }
+
     @Test("Postcrossing IDs split into country and number for its two-field form")
     func splitsPostcrossingIDs() {
         #expect(RegisterForm.split("de-1234567") == ("DE", "1234567"))

@@ -57,6 +57,14 @@ enum CardID {
         }
     }
 
+    /// Postcrossing's page for adding a picture to a card you sent. It only takes one
+    /// while the card is still travelling, and only Postcrossing IDs have one.
+    static func uploadURL(for id: String) -> URL? {
+        let id = id.trimmingCharacters(in: .whitespaces).uppercased()
+        guard kind(of: id) == .postcrossing else { return nil }
+        return URL(string: "https://www.postcrossing.com/travelingpostcard/\(id)/upload")
+    }
+
     /// Which service an already-tidied ID belongs to.
     static func kind(of id: String) -> Kind? {
         let id = id.uppercased()

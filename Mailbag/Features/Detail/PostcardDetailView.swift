@@ -18,6 +18,7 @@ struct PostcardDetailView: View {
     @Environment(\.dismiss) private var dismissScreen
     @Environment(\.modelContext) private var modelContext
     @State private var registering: CardID.Kind?
+    @State private var uploadURL: UploadPage?
     @State private var zoomSide: PostcardSide?
     @State private var copiedID = false
     @State private var sharing: SharedImages?
@@ -131,6 +132,9 @@ struct PostcardDetailView: View {
             ) {
                 postcard.isRegistered = true
             }
+        }
+        .sheet(item: $uploadURL) { page in
+            UploadPhotoSheet(url: page.url, postcardID: trimmedID, frontImageData: postcard.frontImageData)
         }
         .onDisappear {
             guard isDeleting else { return }
@@ -346,7 +350,7 @@ struct PostcardDetailView: View {
     /// The ID, then the one next step: register (received), mark as arrived (sent),
     /// or a postmark once that's done.
     private var registrationCard: some View {
-        let offersMarkLink = postcard.direction == .received && !postcard.isRegistered
+        let offersMarkLink = !postcard.isRegistered && (postcard.direction == .received || travellingUploadURL != nil)
         return VStack(alignment: .leading, spacing: 8) {
             if !postcard.postcrossingID.isEmpty {
                 idRow
@@ -370,6 +374,18 @@ struct PostcardDetailView: View {
                     capsuleLabel("Mark as arrived")
                 }
                 .buttonStyle(.plain)
+                if let url = travellingUploadURL {
+                    Button {
+                        uploadURL = UploadPage(url: url)
+                    } label: {
+                        Label("Upload the front to Postcrossing", systemImage: "arrow.up.circle")
+                            .mailbagFont(.label)
+                            .foregroundStyle(Palette.airmailBlue)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityHint("Opens Postcrossing’s upload page for this card with the front scan attached")
+                }
             }
         }
         .padding(.leading, 14)
@@ -470,6 +486,13 @@ struct PostcardDetailView: View {
             .accessibilityElement(children: .combine)
     }
 
+    /// Postcrossing takes a sender's picture only while the card is travelling.
+    private var travellingUploadURL: URL? {
+        guard postcard.direction != .received, !postcard.isRegistered,
+              postcard.frontImageData != nil else { return nil }
+        return CardID.uploadURL(for: trimmedID)
+    }
+
     private func register(on kind: CardID.Kind, id: String) {
         if !id.isEmpty {
             UIPasteboard.general.string = id
@@ -534,4 +557,10 @@ private extension View {
         background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.hairline, lineWidth: 1))
     }
+}
+
+/// The upload page a sheet is showing.
+private struct UploadPage: Identifiable {
+    let url: URL
+    var id: URL { url }
 }

@@ -47,7 +47,7 @@ Optionally, Settings can send the back to **Claude** or **OpenAI** with your own
 
 Each card shows its front, the back in an airmail frame, the transcribed message and its ID. Tap either side to open a full-screen viewer with pinch zoom.
 
-Registration is one tap. **Register on Postcrossing** copies the ID and opens the site's register page inside Mailbag with the ID already filled in; once you've submitted it there, **Mark registered** turns the card's red stamp into a green **Registered** postmark. Cardzilla IDs go to Cardzilla's form instead (with the front photo attached), and if you registered somewhere else, "Already registered? Mark it" does just that. Sent cards get **Mark as arrived**, which moves them from Travelling to Sent.
+Registration is one tap. **Register on Postcrossing** copies the ID and opens the site's register page inside Mailbag with the ID already filled in; once you've submitted it there, **Mark registered** turns the card's red stamp into a green **Registered** postmark. Cardzilla IDs go to Cardzilla's form instead (with the front photo attached), and if you registered somewhere else, "Already registered? Mark it" does just that. Sent cards get **Mark as arrived**, which moves them from Travelling to Sent. While a sent card with a Postcrossing ID is still travelling, **Upload the front to Postcrossing** opens that card's upload page inside Mailbag with the front scan attached; you press the site's own Upload. Postcrossing only takes the sender's picture until the card is registered, and only you see it until then.
 
 ### Sharing front and back
 

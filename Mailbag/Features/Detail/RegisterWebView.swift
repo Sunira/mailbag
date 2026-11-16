@@ -24,7 +24,7 @@ struct RegisterSheet: View {
 
     var body: some View {
         NavigationStack {
-            RegisterWebView(url: kind.registerURL, postcardID: postcardID, frontImageData: frontImageData, fill: $fill, photoAttached: $photoAttached, submitted: $submitted)
+            RegisterWebView(url: kind.registerURL, postcardID: postcardID, fillsID: true, frontImageData: frontImageData, fill: $fill, photoAttached: $photoAttached, submitted: $submitted)
                 .ignoresSafeArea(edges: .bottom)
                 .safeAreaInset(edge: .top, spacing: 0) { banner }
                 .navigationTitle(kind.title)
@@ -72,9 +72,65 @@ struct RegisterSheet: View {
     }
 }
 
+/// Postcrossing's upload page for a card that's still travelling, inside Mailbag, with
+/// the front scan attached. Postcrossing only lets the sender add a picture until the
+/// card is registered, and only the sender sees it until then. The user presses the
+/// site's own Upload button; signing in is shared with the register page.
+struct UploadPhotoSheet: View {
+    let url: URL
+    let postcardID: String
+    let frontImageData: Data?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var fill: RegisterForm.FillState = .loading
+    @State private var photoAttached = false
+    @State private var submitted = false
+
+    var body: some View {
+        NavigationStack {
+            RegisterWebView(url: url, postcardID: postcardID, fillsID: false, frontImageData: frontImageData, fill: $fill, photoAttached: $photoAttached, submitted: $submitted)
+                .ignoresSafeArea(edges: .bottom)
+                .safeAreaInset(edge: .top, spacing: 0) { banner }
+                .navigationTitle("Upload to Postcrossing")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                            .mailbagFont(.label)
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var banner: some View {
+        if let text = bannerText {
+            Text(text)
+                .mailbagFont(.caption)
+                .foregroundStyle(photoAttached || submitted ? Palette.success : Palette.inkMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 10)
+                .background(Palette.paper)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+
+    private var bannerText: String? {
+        if submitted { return "Sent. Only you can see it on \(postcardID) until the card arrives." }
+        if photoAttached { return "The front scan is attached to \(postcardID). Check it, then upload." }
+        switch fill {
+        case .loading, .filled: return nil
+        case .notFound: return "Sign in if asked. If the scan isn’t attached, choose the photo yourself."
+        }
+    }
+}
+
 private struct RegisterWebView: UIViewRepresentable {
     let url: URL
     let postcardID: String
+    /// False for the upload page, which already knows the card from its address.
+    let fillsID: Bool
     let frontImageData: Data?
     @Binding var fill: RegisterForm.FillState
     @Binding var photoAttached: Bool
@@ -102,10 +158,11 @@ private struct RegisterWebView: UIViewRepresentable {
 
         init(_ parent: RegisterWebView) { self.parent = parent }
 
-        // A form sent after we filled the ID is the register form (sign-in happens before
-        // the form ever loads), so that's when to point at Mark registered.
+        // A form sent after we filled the ID (or attached the scan, on the upload page) is
+        // the form we meant (sign-in happens before it ever loads), so that's when to say so.
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-            if navigationAction.navigationType == .formSubmitted, parent.fill == .filled {
+            if navigationAction.navigationType == .formSubmitted,
+               parent.fillsID ? parent.fill == .filled : parent.photoAttached {
                 parent.submitted = true
             }
             return .allow
@@ -114,6 +171,10 @@ private struct RegisterWebView: UIViewRepresentable {
         // Every page that finishes loading gets a try, so it still works after
         // the site sends the user through its sign-in page and back.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard parent.fillsID else {
+                if !parent.photoAttached, !parent.submitted { attachPhoto(in: webView) }
+                return
+            }
             guard !parent.postcardID.isEmpty, parent.fill != .filled else { return }
             webView.evaluateJavaScript(RegisterForm.fillScript(for: parent.postcardID)) { [weak self] result, _ in
                 guard let self else { return }
@@ -124,7 +185,10 @@ private struct RegisterWebView: UIViewRepresentable {
         }
 
         private func attachPhoto(in webView: WKWebView) {
-            guard let data = parent.frontImageData else { return }
+            guard let data = parent.frontImageData else {
+                if !parent.fillsID { parent.fill = .notFound }
+                return
+            }
             let filename = "\(parent.postcardID).jpg"
             Task { [weak self] in
                 // Re-encoded smaller off the main actor, so the upload and the script stay light.
@@ -133,9 +197,11 @@ private struct RegisterWebView: UIViewRepresentable {
                     return ImageProcessing.storageData(for: image, maxDimension: RegisterForm.photoMaxDimension)?
                         .base64EncodedString()
                 }.value
-                guard let base64 else { return }
+                guard let self, let base64 else { return }
                 let result = try? await webView.evaluateJavaScript(RegisterForm.attachScript(base64JPEG: base64, filename: filename))
-                self?.parent.photoAttached = (result as? Bool) == true
+                let attached = (result as? Bool) == true
+                self.parent.photoAttached = attached
+                if !self.parent.fillsID { self.parent.fill = attached ? .filled : .notFound }
             }
         }
     }
@@ -210,12 +276,26 @@ enum RegisterForm {
 
     /// JavaScript that puts a JPEG into the form's photo field and returns true, or
     /// returns false when there's none. Cardzilla's is `#id_image` (checked 2026-10-25);
-    /// Postcrossing's register form has no photo field.
+    /// Postcrossing's register form has no photo field; its travelling-card upload page has
+    /// `#upload_traveling_postcard_file` (checked 2026-11-16). Otherwise it takes the page's
+    /// one image file field, never one in a
+    /// form with a password field. File fields are often hidden behind a styled button,
+    /// so visibility isn't checked.
     static func attachScript(base64JPEG: String, filename: String) -> String {
         """
         (function(base64, name) {
-          const input = document.getElementById('id_image');
-          if (!input || input.type !== 'file' || input.files.length > 0) return false;
+          let input = document.getElementById('id_image') || document.getElementById('upload_traveling_postcard_file');
+          if (!input || input.type !== 'file') {
+            const fields = Array.from(document.querySelectorAll('input[type=file]')).filter(field => {
+              if (field.disabled) return false;
+              if (field.form && field.form.querySelector('input[type=password]')) return false;
+              const accept = (field.getAttribute('accept') || '').toLowerCase();
+              return accept === '' || /image|jpe?g/.test(accept);
+            });
+            if (fields.length !== 1) return false;
+            input = fields[0];
+          }
+          if (input.files.length > 0) return false;
           const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
           const transfer = new DataTransfer();
           transfer.items.add(new File([bytes], name, { type: 'image/jpeg' }));
