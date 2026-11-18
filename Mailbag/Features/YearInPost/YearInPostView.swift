@@ -11,7 +11,9 @@ struct YearInPostView: View {
     @AppStorage(AppSettings.showSentStamps) private var showSentStamps = false
 
     @State private var period: RecapPeriod = .yearToDate(Calendar.current.component(.year, from: .now))
-    @State private var poster: UIImage?
+    /// The last poster drawn, with what it was drawn for. Only shown or shared while it
+    /// still matches the selection, so a year's old poster never goes out under another.
+    @State private var rendered: (key: RenderKey, image: UIImage)?
     @State private var sharing: SharedImages?
 
     /// Mailbag cards (not pen pal ones), as `YearInPost` counts them; `key` indexes `mailbagCards`.
@@ -52,6 +54,8 @@ struct YearInPostView: View {
     var body: some View {
         let cards = mailbagCards
         let recap = recap(for: cards)
+        let key = RenderKey(recap: recap, cardCount: cards.count)
+        let poster = rendered?.key == key ? rendered?.image : nil
 
         VStack(spacing: 0) {
             topBar
@@ -70,7 +74,7 @@ struct YearInPostView: View {
                 if recap.isEmpty {
                     emptyState
                 } else {
-                    posterPreview(recap)
+                    posterPreview(recap, poster: poster)
                         .padding(.horizontal, 24)
                         .padding(.top, 20)
                         .padding(.bottom, 24)
@@ -92,8 +96,8 @@ struct YearInPostView: View {
                 .background(Palette.paper)
             }
         }
-        .task(id: RenderKey(recap: recap, cardCount: cards.count)) {
-            await render(recap, cards: cards)
+        .task(id: key) {
+            await render(recap, cards: cards, key: key)
         }
         .sheet(item: $sharing) { share in
             ActivitySheet(items: share.images)
@@ -118,7 +122,7 @@ struct YearInPostView: View {
     }
 
     @ViewBuilder
-    private func posterPreview(_ recap: YearInPost) -> some View {
+    private func posterPreview(_ recap: YearInPost, poster: UIImage?) -> some View {
         if let poster {
             Image(uiImage: poster)
                 .resizable()
@@ -161,7 +165,7 @@ struct YearInPostView: View {
     }
 
     /// Loads the farthest card's front and the chosen stamps off the main actor, then draws the poster.
-    private func render(_ recap: YearInPost, cards: [Postcard]) async {
+    private func render(_ recap: YearInPost, cards: [Postcard], key: RenderKey) async {
         let farthestData = recap.farthest.flatMap { cards.indices.contains($0.cardKey) ? cards[$0.cardKey] : nil }
             .flatMap { $0.thumbnailData ?? $0.frontImageData }
         let stamps: [(Data, StampOutline)] = recap.stampCards.compactMap { key in
@@ -178,6 +182,6 @@ struct YearInPostView: View {
         guard !Task.isCancelled else { return }
 
         let view = YearInPostPoster(recap: recap, images: images, rangeLabel: recap.period.rangeLabel())
-        poster = view.rendered()
+        if let image = view.rendered() { rendered = (key, image) }
     }
 }
