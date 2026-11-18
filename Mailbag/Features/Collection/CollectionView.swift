@@ -123,11 +123,12 @@ struct CollectionView: View {
 
     @State private var editingPostcard: Postcard?
     @State private var showingSettings = false
-    @State private var showingCountries = false
     /// Pen pals is pushed by value, not `isPresented`, so the pen pal and letter
     /// screens pushed from it stay on the stack instead of popping straight back.
     @State private var path = NavigationPath()
-    private enum Route: Hashable { case penPals }
+    /// Everything pushed here goes through `path`: mixing `isPresented` destinations with a
+    /// path-driven stack sends SwiftUI into an endless update loop (the app froze on the map).
+    private enum Route: Hashable { case penPals, countries }
     @Query(filter: #Predicate<PenPal> { !$0.isArchived }) private var penPals: [PenPal]
 
     /// Pen pals whose letter you haven't answered yet, for the badge on the envelope button.
@@ -228,8 +229,12 @@ struct CollectionView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { scanBar }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Postcard.self) { PostcardDetailView(postcard: $0) }
-            .navigationDestination(isPresented: $showingCountries) { CountriesView() }
-            .navigationDestination(for: Route.self) { _ in PenPalsView() }
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .penPals: PenPalsView()
+                case .countries: CountriesView()
+                }
+            }
             .navigationDestination(for: PenPal.self) { PenPalView(penPal: $0) }
             .navigationDestination(for: Letter.self) { LetterView(letter: $0) }
         }
@@ -309,7 +314,7 @@ struct CollectionView: View {
             }
             .padding(.top, lerp(4, 0))
             CircleIconButton(systemName: "globe.europe.africa", accessibilityLabel: "Countries map", visualSize: lerp(44, 32)) {
-                showingCountries = true
+                path.append(Route.countries)
             }
             .padding(.top, lerp(4, 0))
             CircleIconButton(systemName: "gearshape", accessibilityLabel: "Settings", visualSize: lerp(44, 32)) {
@@ -467,7 +472,7 @@ struct CollectionView: View {
     private func restartScanIfRequested() {
         if showMapAfterReview {
             showMapAfterReview = false
-            showingCountries = true
+            path.append(Route.countries)
             return
         }
         guard rescanAfterReview else { return }
