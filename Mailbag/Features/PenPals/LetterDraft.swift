@@ -94,6 +94,8 @@ final class LetterDraft: Identifiable {
     func cancelReading() {
         aiTask?.cancel()
         aiTask = nil
+        // A cancelled read never reports back, so don't leave it showing "Reading".
+        if case .reading = aiStatus { aiStatus = .off }
     }
 
     /// Every page goes at once; the transcript only changes if all of them were read,

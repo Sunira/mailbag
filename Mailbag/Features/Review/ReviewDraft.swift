@@ -137,6 +137,8 @@ final class ReviewDraft: Identifiable {
     func cancelReading() {
         aiTask?.cancel()
         aiTask = nil
+        // A cancelled read never reports back, so don't leave it showing "Reading".
+        if case .reading = aiStatus { aiStatus = .off }
     }
 
     private func readWithAI(_ reader: AIReader) async {

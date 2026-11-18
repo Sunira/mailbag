@@ -28,6 +28,9 @@ struct EditPostcardView: View {
     @State private var confirmingDiscard = false
     @State private var isSaving = false
     @State private var saveErrorMessage: String?
+    /// True after a save failed: the edits are already on the card in memory, so
+    /// Save stays available to retry, and Discard puts the card back as it was.
+    @State private var hasUnsavedApply = false
 
     /// Called after the user confirms deleting the card and this sheet has closed.
     /// The presenter does the deleting, since it may need to leave the card's screen first.
@@ -42,7 +45,7 @@ struct EditPostcardView: View {
     }
 
     private var hasRotation: Bool { turns.values.contains { ((($0 % 4) + 4) % 4) != 0 } }
-    private var hasChanges: Bool { edits != PostcardEdits(postcard) || hasRotation || !croppedImages.isEmpty }
+    private var hasChanges: Bool { hasUnsavedApply || edits != PostcardEdits(postcard) || hasRotation || !croppedImages.isEmpty }
 
     var body: some View {
         ScrollView {
@@ -74,7 +77,11 @@ struct EditPostcardView: View {
             }
         }
         .confirmationDialog("Discard your changes?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
-            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Discard changes", role: .destructive) {
+                // After a failed save the edits are already on the card; undo them.
+                if hasUnsavedApply { modelContext.rollback() }
+                dismiss()
+            }
             Button("Keep editing", role: .cancel) {}
         }
     }
@@ -383,11 +390,15 @@ struct EditPostcardView: View {
             } else {
                 await postcard.rotate(side, quarterTurns: quarterTurns)
             }
+            // Applied to the card now, so a retry after a failed save doesn't turn it again.
+            croppedImages[side] = nil
+            turns[side] = 0
         }
         do {
             try modelContext.save()
         } catch {
-            // The changes stay in place (and are saved again later); stay open so they can be retried.
+            // The changes stay on the card (and are saved again later); stay open so they can be retried.
+            hasUnsavedApply = true
             isSaving = false
             saveErrorMessage = "Your changes weren’t saved. \(error.localizedDescription) Try again."
             return

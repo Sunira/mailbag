@@ -50,7 +50,7 @@ struct ReviewView: View {
         // Review is closing, not just covered by the crop screen or the new-country
         // moment (a full-screen cover can make this fire), so stop any AI reading.
         .onDisappear {
-            guard cropRequest == nil, newCountry == nil else { return }
+            guard cropRequest == nil, newCountry == nil, messageAreaRequest == nil else { return }
             draft.cancelReading()
         }
         .fullScreenCover(item: $cropRequest) { request in
