@@ -158,6 +158,8 @@ enum AIReaderError: LocalizedError, Equatable {
     case imageEncoding
     case http(status: Int, detail: String)
     case unreadableResponse
+    /// The reply hit the length limit before it was finished.
+    case truncated
 
     var errorDescription: String? {
         switch self {
@@ -167,6 +169,7 @@ enum AIReaderError: LocalizedError, Equatable {
         case .http(429, _): "The service is busy or your account is out of credit. Try again shortly."
         case .http(let status, let detail): "The service returned an error (\(status)). \(detail)"
         case .unreadableResponse: "The reply couldn’t be understood."
+        case .truncated: "There was more writing than one reply can hold, so the reply was cut off."
         }
     }
 }
@@ -326,13 +329,36 @@ struct AIReader: Sendable {
         return request
     }
 
-    private func send(_ request: URLRequest) async throws -> String {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            throw AIReaderError.http(status: status, detail: Self.errorMessage(in: data))
+    /// Statuses worth another try after a pause: rate limited, overloaded, or a passing server fault.
+    static let retryableStatuses: Set<Int> = [429, 500, 502, 503, 504, 529]
+    static let maxRetries = 2
+
+    /// Seconds to wait before retry number `attempt` (from 1): the server's Retry-After
+    /// when it gives one (capped), otherwise 2, then 6 seconds.
+    static func retryDelay(attempt: Int, retryAfter: String?) -> Double {
+        if let retryAfter, let seconds = Double(retryAfter.trimmingCharacters(in: .whitespaces)), seconds >= 0 {
+            return min(seconds, 20)
         }
-        return try Self.extractText(from: data, provider: provider)
+        return attempt == 1 ? 2 : 6
+    }
+
+    private func send(_ request: URLRequest) async throws -> String {
+        var attempt = 0
+        while true {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            if (200..<300).contains(status) {
+                return try Self.extractText(from: data, provider: provider)
+            }
+            attempt += 1
+            guard Self.retryableStatuses.contains(status), attempt <= Self.maxRetries else {
+                throw AIReaderError.http(status: status, detail: Self.errorMessage(in: data))
+            }
+            // Throws if the read is cancelled meanwhile, which ends it.
+            let delay = Self.retryDelay(attempt: attempt, retryAfter: http?.value(forHTTPHeaderField: "retry-after"))
+            try await Task.sleep(for: .seconds(delay))
+        }
     }
 
     /// The model's text from a raw response body.
@@ -343,11 +369,16 @@ struct AIReader: Sendable {
         let text: String
         switch provider {
         case .claude:
-            // {"content": [{"type": "text", "text": "…"}]}
+            // {"content": [{"type": "text", "text": "…"}], "stop_reason": "end_turn"}
+            if json["stop_reason"] as? String == "max_tokens" { throw AIReaderError.truncated }
             let blocks = json["content"] as? [[String: Any]] ?? []
             text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
         case .openAI:
-            // {"output": [{"type": "message", "content": [{"type": "output_text", "text": "…"}]}]}
+            // {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "…"}]}]}
+            if json["status"] as? String == "incomplete",
+               (json["incomplete_details"] as? [String: Any])?["reason"] as? String == "max_output_tokens" {
+                throw AIReaderError.truncated
+            }
             let items = json["output"] as? [[String: Any]] ?? []
             text = items
                 .filter { $0["type"] as? String == "message" }

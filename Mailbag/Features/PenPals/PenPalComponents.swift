@@ -110,7 +110,9 @@ extension LetterPage {
 }
 
 extension Letter {
-    var pageThumbnails: [UIImage] { sortedPages.compactMap(\.thumbnail) }
+    /// The first three pages' thumbnails, all a page stack shows, so a long letter
+    /// doesn't decode every page each time the timeline draws.
+    var pageThumbnails: [UIImage] { sortedPages.prefix(3).compactMap(\.thumbnail) }
     var pageCount: Int { pages?.count ?? 0 }
 }
 

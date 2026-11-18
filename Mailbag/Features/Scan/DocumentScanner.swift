@@ -355,9 +355,7 @@ struct DocumentScanner: View {
             guard part == .pages else { return }
             retakingPage = isRetaking ? nil : index
         } label: {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
+            ThumbnailImage(image: image, contentMode: .fill)
                 .frame(width: 38, height: 52)
                 .clipShape(RoundedRectangle(cornerRadius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(isRetaking ? Palette.airmailRed : Palette.paper.opacity(0.8), lineWidth: isRetaking ? 2.5 : 1))
@@ -451,11 +449,15 @@ struct DocumentScanner: View {
                 let upright = ImageProcessing.normalized(photo)
                 // Letter pages are only trimmed to something shaped like a whole page,
                 // and keep the untrimmed photo so Review can undo the crop.
+                // Letter pages are kept JPEG-backed, so a long letter doesn't fill memory.
                 if isLetterPage {
                     guard let trimmed = LetterPageTrimmer.trimmed(upright) else {
-                        return (chosenLook.applied(to: upright), nil)
+                        return (ImageProcessing.compacted(chosenLook.applied(to: upright)), nil)
                     }
-                    return (chosenLook.applied(to: trimmed), chosenLook.applied(to: upright))
+                    return (
+                        ImageProcessing.compacted(chosenLook.applied(to: trimmed)),
+                        ImageProcessing.compacted(chosenLook.applied(to: upright))
+                    )
                 }
                 let card = straighten ? (CardTrimmer.trimmed(upright) ?? upright) : upright
                 return (chosenLook.applied(to: card), nil)

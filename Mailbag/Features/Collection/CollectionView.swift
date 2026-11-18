@@ -218,7 +218,11 @@ struct CollectionView: View {
                         .onScrollGeometryChange(for: CGFloat.self) { geometry in
                             geometry.contentOffset.y + geometry.contentInsets.top
                         } action: { _, offset in
-                            scrollOffsets[page] = offset
+                            // Only the first stretch of scrolling moves the header, so stop
+                            // updating past it: otherwise the whole screen (pen pal badge
+                            // included) is recomputed on every frame of a scroll.
+                            let clamped = min(max(offset, 0), Self.collapseDistance)
+                            if scrollOffsets[page] != clamped { scrollOffsets[page] = clamped }
                         }
                         .tag(page)
                     }
@@ -237,6 +241,7 @@ struct CollectionView: View {
             }
             .navigationDestination(for: PenPal.self) { PenPalView(penPal: $0) }
             .navigationDestination(for: Letter.self) { LetterView(letter: $0) }
+            .navigationDestination(for: PenPalInterestsRoute.self) { PenPalInterestsView(penPal: $0.penPal) }
         }
         .fullScreenCover(isPresented: $isScanning, onDismiss: beginReviewOfScan) {
             DocumentScanner(onFinish: { pages in

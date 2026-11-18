@@ -71,8 +71,9 @@ private struct LetterScanFlow: ViewModifier {
             if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
                 let (page, original) = await Task.detached(priority: .userInitiated) { () -> (UIImage, UIImage?) in
                     let upright = ImageProcessing.normalized(image)
-                    guard let trimmed = LetterPageTrimmer.trimmed(upright) else { return (upright, nil) }
-                    return (trimmed, upright)
+                    // Kept JPEG-backed, so twenty pages from Photos don't fill memory.
+                    guard let trimmed = LetterPageTrimmer.trimmed(upright) else { return (ImageProcessing.compacted(upright), nil) }
+                    return (ImageProcessing.compacted(trimmed), ImageProcessing.compacted(upright))
                 }.value
                 pages.append(page)
                 originals.append(original)

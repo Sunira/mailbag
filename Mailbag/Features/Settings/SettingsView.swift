@@ -115,8 +115,8 @@ struct SettingsView: View {
                         .textContentType(.password)
                         .fieldChrome()
                         .onChange(of: apiKey) { _, newValue in
-                            KeychainStore.set(newValue, for: provider.keychainAccount)
-                            check = .idle
+                            let saved = KeychainStore.set(newValue, for: provider.keychainAccount)
+                            check = saved ? .idle : .failed("The key couldn’t be saved to the Keychain. Try again.")
                         }
                     Text("Stored in the Keychain on this iPhone only.")
                         .mailbagFont(.caption)

@@ -10,6 +10,7 @@ struct LetterReviewView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(filter: #Predicate<PenPal> { !$0.isArchived }, sort: \PenPal.name) private var penPals: [PenPal]
     @State private var addingPenPal = false
+    @State private var confirmingDiscard = false
 
     var body: some View {
         ScrollView {
@@ -49,6 +50,15 @@ struct LetterReviewView: View {
         .background(Palette.paper.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .task { await draft.readPages() }
+        .onDisappear { draft.cancelReading() }
+        // A swipe shouldn't throw away a scanned letter; the X asks first.
+        .interactiveDismissDisabled()
+        .confirmationDialog("Discard this letter?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Discard \(draft.pages.count) \(draft.pages.count == 1 ? "page" : "pages")", role: .destructive) { dismiss() }
+            Button("Keep reviewing", role: .cancel) {}
+        } message: {
+            Text("The scanned pages aren’t saved anywhere else.")
+        }
         .sheet(isPresented: $addingPenPal) {
             PenPalEditView(penPal: nil) { created in
                 draft.penPal = created
@@ -63,7 +73,7 @@ struct LetterReviewView: View {
             HStack {
                 MonoLabel("Review")
                 Spacer()
-                CircleIconButton(systemName: "xmark", accessibilityLabel: "Discard this scan") { dismiss() }
+                CircleIconButton(systemName: "xmark", accessibilityLabel: "Discard this scan") { confirmingDiscard = true }
             }
             .padding(.top, 16)
             Text("A letter of \(draft.pages.count) \(draft.pages.count == 1 ? "page" : "pages")")
@@ -79,9 +89,7 @@ struct LetterReviewView: View {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(Array(draft.pages.enumerated()), id: \.offset) { index, page in
                     VStack(spacing: 6) {
-                        Image(uiImage: page)
-                            .resizable()
-                            .scaledToFit()
+                        ThumbnailImage(image: page, contentMode: .fit)
                             .frame(height: 150)
                             .background(Palette.card)
                             .shadow(color: Palette.ink.opacity(0.15), radius: 4, y: 2)
@@ -107,9 +115,7 @@ struct LetterReviewView: View {
                 }
                 ForEach(Array(draft.envelope.enumerated()), id: \.offset) { index, side in
                     VStack(spacing: 6) {
-                        Image(uiImage: side)
-                            .resizable()
-                            .scaledToFit()
+                        ThumbnailImage(image: side, contentMode: .fit)
                             .frame(height: 150)
                             .padding(4)
                             .background(AirmailFrame { Color.clear })

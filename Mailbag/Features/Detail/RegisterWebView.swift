@@ -171,6 +171,8 @@ private struct RegisterWebView: UIViewRepresentable {
         // Every page that finishes loading gets a try, so it still works after
         // the site sends the user through its sign-in page and back.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // Only the site we opened gets the ID or the scan, never a page a link led to.
+            guard RegisterForm.isSameSite(webView.url, as: parent.url) else { return }
             guard parent.fillsID else {
                 if !parent.photoAttached, !parent.submitted { attachPhoto(in: webView) }
                 return
@@ -185,6 +187,7 @@ private struct RegisterWebView: UIViewRepresentable {
         }
 
         private func attachPhoto(in webView: WKWebView) {
+            let site = parent.url
             guard let data = parent.frontImageData else {
                 if !parent.fillsID { parent.fill = .notFound }
                 return
@@ -197,7 +200,8 @@ private struct RegisterWebView: UIViewRepresentable {
                     return ImageProcessing.storageData(for: image, maxDimension: RegisterForm.photoMaxDimension)?
                         .base64EncodedString()
                 }.value
-                guard let self, let base64 else { return }
+                // The page may have moved on while the scan was being prepared.
+                guard let self, let base64, RegisterForm.isSameSite(webView.url, as: site) else { return }
                 let result = try? await webView.evaluateJavaScript(RegisterForm.attachScript(base64JPEG: base64, filename: filename))
                 let attached = (result as? Bool) == true
                 self.parent.photoAttached = attached
@@ -210,6 +214,17 @@ private struct RegisterWebView: UIViewRepresentable {
 /// The page script, kept pure so it can be tested.
 enum RegisterForm {
     enum FillState: Equatable { case loading, filled, notFound }
+
+    /// Whether `page` is on the same site as `start` (the register or upload page we
+    /// opened), including its subdomains, e.g. www.postcrossing.com and postcrossing.com.
+    /// Pure, so it's tested.
+    static func isSameSite(_ page: URL?, as start: URL) -> Bool {
+        guard let host = page?.host()?.lowercased(), page?.scheme == "https",
+              let startHost = start.host()?.lowercased() else { return false }
+        func site(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        let base = site(startHost)
+        return site(host) == base || host.hasSuffix("." + base)
+    }
 
     /// JavaScript that fills the register form and returns true, or returns false.
     ///

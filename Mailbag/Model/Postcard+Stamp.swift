@@ -75,8 +75,8 @@ extension Postcard {
                 return (stampData, CropGeometry.screenCorners(from: quad))
             }
         }.value
-        // The card may have been searched (or a stamp cut by hand) meanwhile.
-        guard !stampsSearched else { return }
+        // The card may have been deleted, searched or given a stamp by hand meanwhile.
+        guard !isDeleted, modelContext != nil, !stampsSearched else { return }
         stampsSearched = true
         for (index, (stampData, corners)) in found.enumerated() {
             let stamp = Stamp(imageData: stampData, order: index)

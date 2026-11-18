@@ -33,6 +33,9 @@ final class ReviewDraft: Identifiable {
     private(set) var readLines: [RecognizedLine] = []
     /// The message area the user chose, in Vision coordinates; nil means guess.
     private(set) var messageRegion: CGRect?
+    /// True once the message came from an area the user chose, so a slower AI reading
+    /// that finishes afterwards doesn't replace it.
+    private var messageWasChosen = false
 
     /// Where AI reading stands for this scan (only used when it's turned on in Settings).
     private(set) var aiStatus: AIStatus = .off
@@ -96,6 +99,7 @@ final class ReviewDraft: Identifiable {
         let image = back ?? front
         // A new image means any earlier message area no longer lines up.
         messageRegion = nil
+        messageWasChosen = false
         let lines = await TextRecognizer.lines(in: image)
         readLines = lines
         let result = PostcrossingParser.parse(lines, isPortrait: ImageProcessing.isPortrait(image))
@@ -157,7 +161,7 @@ final class ReviewDraft: Identifiable {
             country = name
             autoFilled.country = name
         }
-        if let text = reading.message, !text.isEmpty, isUntouched(message, autoFilled.message) {
+        if let text = reading.message, !text.isEmpty, !messageWasChosen, isUntouched(message, autoFilled.message) {
             message = text
             autoFilled.message = text
         }
@@ -167,6 +171,7 @@ final class ReviewDraft: Identifiable {
     /// request, so it replaces whatever is in the message field.
     func useMessageRegion(_ region: CGRect, message: String) {
         messageRegion = region
+        messageWasChosen = true
         self.message = message
         autoFilled.message = message
     }
@@ -244,16 +249,26 @@ final class ReviewDraft: Identifiable {
     /// instead of in the Mailbag.
     var penPal: PenPal?
 
-    func makePostcard() -> Postcard {
-        Postcard(
+    /// The card to save. Both scans are encoded off the main actor, so saving doesn't stall the screen.
+    func makePostcard() async -> Postcard {
+        let maxEdge = ScanSize.current.longEdge
+        let (front, back) = (self.front, self.back)
+        let encoded = await Task.detached(priority: .userInitiated) { () -> (front: Data?, back: Data?, thumbnail: Data?) in
+            (
+                ImageProcessing.storageData(for: front, maxDimension: maxEdge),
+                back.flatMap { ImageProcessing.storageData(for: $0, maxDimension: maxEdge) },
+                ImageProcessing.thumbnailData(for: front)
+            )
+        }.value
+        return Postcard(
             postcrossingID: postcrossingID.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
             country: country.trimmingCharacters(in: .whitespacesAndNewlines),
             date: date,
             message: message.trimmingCharacters(in: .whitespacesAndNewlines),
             direction: direction,
-            frontImageData: ImageProcessing.storageData(for: front, maxDimension: ScanSize.current.longEdge),
-            backImageData: back.flatMap { ImageProcessing.storageData(for: $0, maxDimension: ScanSize.current.longEdge) },
-            thumbnailData: ImageProcessing.thumbnailData(for: front)
+            frontImageData: encoded.front,
+            backImageData: encoded.back,
+            thumbnailData: encoded.thumbnail
         )
     }
 }

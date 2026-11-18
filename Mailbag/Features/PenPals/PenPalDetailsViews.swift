@@ -38,6 +38,8 @@ struct LetterDetailsSection: View {
 
     @State private var phase: Phase = .idle
     @State private var chosen: Set<UUID> = []
+    /// Looked up when the section appears, not on every redraw (it reads the Keychain).
+    @State private var reader: AIReader?
 
     private var name: String { letter.penPal?.firstName ?? "your pen pal" }
     private var fromThisLetter: Int { letter.details?.count ?? 0 }
@@ -51,11 +53,11 @@ struct LetterDetailsSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14).fill(Palette.card))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.hairline, lineWidth: 1))
+        .onAppear { reader = AIReader.configured() }
     }
 
     @ViewBuilder
     private var content: some View {
-        let reader = AIReader.configured()
         switch phase {
         case .idle, .failed:
             if fromThisLetter > 0 {
