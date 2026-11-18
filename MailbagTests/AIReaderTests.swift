@@ -39,6 +39,25 @@ struct AIReadingParseTests {
     }
 }
 
+struct LetterPageParseTests {
+    @Test("Reads the page text, trimmed, from a fenced reply")
+    func fenced() throws {
+        let reply = "Here you go:\n```json\n{\"text\": \"  Dear Ana,\\n\\nThank you for your letter!\\nLove, Mia \"}\n```"
+        #expect(try AIReader.parseLetterPage(reply) == "Dear Ana,\n\nThank you for your letter!\nLove, Mia")
+    }
+
+    @Test("A blank page or a null text is an empty string")
+    func blank() throws {
+        #expect(try AIReader.parseLetterPage(#"{"text": ""}"#) == "")
+        #expect(try AIReader.parseLetterPage(#"{"text": null}"#) == "")
+    }
+
+    @Test("Rejects a reply without JSON")
+    func noJSON() {
+        #expect(throws: AIReaderError.unreadableResponse) { try AIReader.parseLetterPage("I can't read this page.") }
+    }
+}
+
 struct AIReaderRequestTests {
     private let jpeg = Data([0xFF, 0xD8, 0xFF])
 

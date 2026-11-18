@@ -83,10 +83,10 @@ struct SettingsView: View {
     private var section: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Read cards with AI")
+                Text("Read cards and letters with AI")
                     .mailbagFont(.cardTitle)
                     .foregroundStyle(Palette.ink)
-                Text("Choose how Mailbag reads the ID and message off the back of your cards.")
+                Text("Choose how Mailbag reads the ID and message off the back of your cards, and the pages of your letters.")
                     .mailbagFont(.caption)
                     .foregroundStyle(Palette.inkMuted)
             }
@@ -316,7 +316,7 @@ struct SettingsView: View {
                     .foregroundStyle(Palette.ink)
                 Text(provider == .off
                      ? "Mailbag uses your iPhone’s built-in text recognition. It’s free and nothing leaves your phone. It does well with printed text and neat handwriting, but can stumble on messy or stylized writing."
-                     : "Each new scan is read by \(provider.title), which is much more accurate with handwriting. Every read uses \(provider.title) tokens billed to your own account: roughly half a cent per card with the recommended model. Your iPhone still reads the card first, and that reading is kept if \(provider.title) can’t be reached.")
+                     : "Each new card and letter is read by \(provider.title), which is much more accurate with handwriting. Every read uses \(provider.title) tokens billed to your own account: roughly half a cent per card, and a cent or two per letter page, with the recommended model. Your iPhone still reads everything first, and that reading is kept if \(provider.title) can’t be reached.")
                     .mailbagFont(.caption)
                     .foregroundStyle(Palette.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)

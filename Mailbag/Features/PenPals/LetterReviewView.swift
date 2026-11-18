@@ -226,7 +226,30 @@ struct LetterReviewView: View {
                     ProgressView().controlSize(.small)
                     MonoLabel("Reading")
                 } else {
-                    MonoLabel("Read on this iPhone · edit freely")
+                    switch draft.aiStatus {
+                    case .reading(let provider):
+                        ProgressView().controlSize(.small)
+                        MonoLabel("Reading with \(provider)")
+                    case .done(let provider):
+                        MonoLabel("Read by \(provider) · edit freely", color: Palette.success)
+                    case .off, .failed:
+                        MonoLabel("Read on this iPhone · edit freely")
+                    }
+                }
+            }
+            if case .failed(let provider, let message) = draft.aiStatus {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(provider) couldn’t read it: \(message) Using on-device reading.")
+                        .mailbagFont(.caption)
+                        .foregroundStyle(Palette.airmailRed)
+                    Spacer(minLength: 0)
+                    Button("Try again") {
+                        Task { await draft.readPages() }
+                    }
+                    .mailbagFont(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Palette.airmailBlue)
+                    .frame(minHeight: 44)
                 }
             }
             TextEditor(text: $draft.transcript)

@@ -60,6 +60,14 @@ enum AIProvider: String, CaseIterable, Identifiable, Sendable {
     var modelSettingKey: String { "aiModel.\(rawValue)" }
 }
 
+/// How an AI read is going, for the note shown under what it fills in.
+enum AIStatus: Equatable {
+    case off
+    case reading(provider: String)
+    case done(provider: String)
+    case failed(provider: String, message: String)
+}
+
 /// What the model read off the card.
 struct AIReading: Equatable, Sendable, Decodable {
     var postcrossingID: String?
@@ -148,6 +156,17 @@ struct AIReader: Sendable {
     - message: only the personal message the sender wrote, transcribed exactly as written, in its original language and spelling, with paragraph breaks as \\n. Leave out the recipient's name and address, the ID, stamps, postmarks, and anything printed on the card (publisher, printer, photographer credits, captions, "Post Card" headings, website addresses). Write [?] for a word you can't read. Use "" if there is no message.
     """
 
+    /// Letter pages are larger and denser than a card's back, so they go at the
+    /// largest size Claude reads without downscaling (about 1,600 image tokens a page).
+    static let letterMaxLongEdge: CGFloat = 1568
+
+    static let letterPrompt = """
+    This is one page of a handwritten or typed letter. Reply with only a JSON object, no other text:
+    {"text": string}
+
+    - text: everything written on the page, transcribed exactly as written, in its original language and spelling, top to bottom, with line breaks only between paragraphs (as \\n), not at the end of every handwritten line. Include the greeting, date and sign-off if they are on the page. Leave out anything printed on the stationery (letterheads, page numbers, watermarks). Write [?] for a word you can't read. Use "" if the page has no writing.
+    """
+
     /// The configured reader, or nil when AI reading is off or has no key.
     @MainActor
     static func configured(defaults: UserDefaults = .standard) -> AIReader? {
@@ -158,7 +177,7 @@ struct AIReader: Sendable {
     }
 
     /// Downscaled JPEG to send. Runs off the main actor.
-    static func preparedJPEG(_ image: UIImage) -> Data? {
+    static func preparedJPEG(_ image: UIImage, maxLongEdge: CGFloat = maxLongEdge) -> Data? {
         ImageProcessing.normalized(image, maxDimension: maxLongEdge).jpegData(compressionQuality: jpegQuality)
     }
 
@@ -168,6 +187,28 @@ struct AIReader: Sendable {
         }
         let text = try await send(makeRequest(jpeg: jpeg, prompt: Self.prompt, maxTokens: 1024))
         return try AIReading.parse(text)
+    }
+
+    /// Transcribes one page of a letter.
+    func readLetterPage(_ image: UIImage) async throws -> String {
+        let edge = Self.letterMaxLongEdge
+        guard let jpeg = await Task.detached(priority: .userInitiated, operation: { Self.preparedJPEG(image, maxLongEdge: edge) }).value else {
+            throw AIReaderError.imageEncoding
+        }
+        let text = try await send(makeRequest(jpeg: jpeg, prompt: Self.letterPrompt, maxTokens: 4096))
+        return try Self.parseLetterPage(text)
+    }
+
+    /// The page's text from the model's reply (tolerating code fences or a stray sentence around the JSON).
+    static func parseLetterPage(_ text: String) throws -> String {
+        struct Reply: Decodable { var text: String? }
+        guard
+            let start = text.firstIndex(of: "{"),
+            let end = text.lastIndex(of: "}"),
+            start < end,
+            let reply = try? JSONDecoder().decode(Reply.self, from: Data(text[start...end].utf8))
+        else { throw AIReaderError.unreadableResponse }
+        return (reply.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// A tiny text-only request, used by Settings to check the key and model.

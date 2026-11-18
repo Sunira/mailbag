@@ -50,16 +50,60 @@ final class LetterDraft: Identifiable {
         }
     }
 
-    /// Reads every page on the device, so the letter can be searched and skimmed.
-    /// Leaves the transcript alone once it has been edited.
+    /// How the AI reader (if one is set up in Settings) is getting on.
+    private(set) var aiStatus: AIStatus = .off
+    private var aiTask: Task<Void, Never>?
+
+    /// Reads every page on the device first (fast, and the fallback), then with the
+    /// AI reader chosen in Settings, if there is one. Leaves the transcript alone
+    /// once it has been edited.
     func readPages() async {
+        aiTask?.cancel()
         isReading = true
-        defer { isReading = false }
         var texts: [String] = []
         for page in pages {
             let lines = await TextRecognizer.lines(in: page)
             texts.append(LetterText.pageText(from: lines))
         }
+        isReading = false
+        useAutoTexts(texts)
+
+        guard let reader = AIReader.configured() else {
+            aiStatus = .off
+            return
+        }
+        let task = Task { await readWithAI(reader) }
+        aiTask = task
+        await task.value
+    }
+
+    /// Every page goes at once; the transcript only changes if all of them were read,
+    /// so it never mixes AI and on-device text.
+    private func readWithAI(_ reader: AIReader) async {
+        let name = reader.provider.title
+        aiStatus = .reading(provider: name)
+        let snapshot = pages
+        do {
+            let texts = try await withThrowingTaskGroup(of: (Int, String).self) { group in
+                for (index, page) in snapshot.enumerated() {
+                    group.addTask { (index, try await reader.readLetterPage(page)) }
+                }
+                var texts = Array(repeating: "", count: snapshot.count)
+                for try await (index, text) in group { texts[index] = text }
+                return texts
+            }
+            guard !Task.isCancelled else { return }
+            // Pages may have been moved or removed while they were being read.
+            let byPage = Dictionary(zip(snapshot.map(ObjectIdentifier.init), texts), uniquingKeysWith: { a, _ in a })
+            useAutoTexts(pages.map { byPage[ObjectIdentifier($0)] ?? "" })
+            aiStatus = .done(provider: name)
+        } catch {
+            guard !Task.isCancelled else { return }
+            aiStatus = .failed(provider: name, message: error.localizedDescription)
+        }
+    }
+
+    private func useAutoTexts(_ texts: [String]) {
         pageTexts = texts
         let joined = LetterText.transcript(fromPages: texts)
         if transcript.isEmpty || transcript == autoTranscript {

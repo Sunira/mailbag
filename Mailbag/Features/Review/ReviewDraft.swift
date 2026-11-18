@@ -35,13 +35,6 @@ final class ReviewDraft: Identifiable {
     private(set) var messageRegion: CGRect?
 
     /// Where AI reading stands for this scan (only used when it's turned on in Settings).
-    enum AIStatus: Equatable {
-        case off
-        case reading(provider: String)
-        case done(provider: String)
-        case failed(provider: String, message: String)
-    }
-
     private(set) var aiStatus: AIStatus = .off
     private var aiTask: Task<Void, Never>?
 
