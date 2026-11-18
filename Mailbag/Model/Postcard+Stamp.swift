@@ -28,7 +28,7 @@ extension Stamp {
         guard let data = await Self.encoded(cut, shape: shape) else { return }
         imageData = data
         apply(cut, shape: shape, corners: corners, quarterTurns: quarterTurns)
-        try? modelContext?.save()
+        modelContext?.saveReportingFailure()
     }
 
     fileprivate func apply(_ cut: StampCutter.Cut, shape: StampShape, corners: [CGPoint]?, quarterTurns: Int) {
@@ -83,7 +83,7 @@ extension Postcard {
             stamp.screenCorners = corners
             attach(stamp)
         }
-        try? modelContext?.save()
+        modelContext?.saveReportingFailure()
     }
 
     /// Adds a stamp cut by hand on the cut-out screen.
@@ -94,7 +94,7 @@ extension Postcard {
         stamp.apply(cut, shape: shape, corners: corners, quarterTurns: quarterTurns)
         attach(stamp)
         stampsSearched = true
-        try? modelContext?.save()
+        modelContext?.saveReportingFailure()
     }
 
     /// Takes a stamp off the card and the Stamps page.
@@ -104,7 +104,7 @@ extension Postcard {
         let context = modelContext
         context?.delete(stamp)
         stampsSearched = true
-        try? context?.save()
+        context?.saveReportingFailure()
     }
 
     @MainActor

@@ -313,7 +313,7 @@ struct PenPalView: View {
             }
         }
         modelContext.delete(penPal)
-        try? modelContext.save()
+        modelContext.saveReportingFailure()
     }
 
     private func startPostcardScan() {
@@ -336,7 +336,8 @@ struct PenPalView: View {
         var images: [UIImage] = []
         for item in items {
             if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                images.append(ImageProcessing.normalized(image))
+                // Redrawn upright off the main actor, so the screen doesn't stall.
+                images.append(await Task.detached(priority: .userInitiated) { ImageProcessing.normalized(image) }.value)
             }
         }
         postcardImportItems = []

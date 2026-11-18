@@ -139,7 +139,7 @@ struct PostcardDetailView: View {
         .onDisappear {
             guard isDeleting else { return }
             modelContext.delete(postcard)
-            try? modelContext.save()
+            modelContext.saveReportingFailure()
         }
         .task(id: postcard.imageRevision) {
             front = postcard.frontImageData.flatMap(UIImage.init(data:))

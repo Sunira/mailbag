@@ -6,6 +6,7 @@ struct MailbagApp: App {
     var body: some Scene {
         WindowGroup {
             CollectionView()
+                .saveFailureAlert(Binding { SaveProblems.shared.message } set: { if $0 == nil { SaveProblems.shared.clear() } })
                 // The design is drawn on warm paper; a dark palette is a v2 task.
                 .preferredColorScheme(.light)
                 .tint(Palette.airmailBlue)

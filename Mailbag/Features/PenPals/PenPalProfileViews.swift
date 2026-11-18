@@ -168,7 +168,7 @@ struct LastLettersRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    static func ago(from date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    nonisolated static func ago(from date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
         switch days {
         case ..<0: return "Not yet"

@@ -290,15 +290,19 @@ struct SettingsView: View {
                     changed += 1
                 }
             }
-            if index % 5 == 4 { try? modelContext.save() }
+            if index % 5 == 4 { modelContext.saveReportingFailure() }
         }
-        try? modelContext.save()
+        let saved = modelContext.saveReportingFailure()
         resizeProgress = nil
         await refreshStorage()
-        let saved = max(0, before - (bytesUsed ?? before))
+        let freed = max(0, before - (bytesUsed ?? before))
+        guard saved else {
+            resizeResult = "The smaller scans couldn’t be saved yet. Mailbag will try again; your cards are unchanged until then."
+            return
+        }
         resizeResult = changed == 0
             ? "Everything was already \(scanSize.title) or smaller."
-            : "Shrank \(changed) \(changed == 1 ? "scan" : "scans") and freed about \(saved.formatted(.byteCount(style: .file)))."
+            : "Shrank \(changed) \(changed == 1 ? "scan" : "scans") and freed about \(freed.formatted(.byteCount(style: .file)))."
     }
 
     /// Plain-language summary of what the current choice means: free and on-device,

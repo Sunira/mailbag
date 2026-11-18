@@ -18,6 +18,7 @@ struct PenPalEditView: View {
     @State private var photoData: Data?
     @State private var avatarChoice = -1
     @State private var photoItem: PhotosPickerItem?
+    @State private var saveErrorMessage: String?
     /// Stands in for "when they were added", so a new pen pal's automatic portrait doesn't change on save.
     @State private var seed = Date.now
     @State private var hasLoaded = false
@@ -109,6 +110,7 @@ struct PenPalEditView: View {
         .background(Palette.paper.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .onAppear(perform: load)
+        .saveFailureAlert($saveErrorMessage)
     }
 
     private var portraitSection: some View {
@@ -150,9 +152,11 @@ struct PenPalEditView: View {
                 }
             }
 
+            // Read here, since the picker's label is built outside the main actor.
+            let pickerTitle = photoData == nil ? "Use a photo" : "Choose another photo"
             HStack(spacing: 16) {
                 PhotosPicker(selection: $photoItem, matching: .images) {
-                    Text(photoData == nil ? "Use a photo" : "Choose another photo")
+                    Text(pickerTitle)
                 }
                 if photoData != nil {
                     Button("Remove photo", role: .destructive) {
@@ -217,7 +221,14 @@ struct PenPalEditView: View {
         target.gender = gender
         if target.photoData != photoData { target.photoData = photoData }
         target.avatarChoice = avatarChoice
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            // A new pen pal is taken back out, so trying again doesn't add them twice.
+            if penPal == nil { modelContext.delete(target) }
+            saveErrorMessage = "\(target.name.isEmpty ? "This pen pal" : target.name) wasn’t saved. \(error.localizedDescription) Try again."
+            return
+        }
         onSave(target)
         dismiss()
     }

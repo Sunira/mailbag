@@ -149,7 +149,7 @@ struct LetterView: View {
         .onDisappear {
             guard isDeleting else { return }
             modelContext.delete(letter)
-            try? modelContext.save()
+            modelContext.saveReportingFailure()
         }
     }
 
@@ -332,7 +332,7 @@ struct LetterView: View {
         }
         for (page, text) in zip(pages, texts) { page.recognizedText = text }
         letter.transcript = LetterText.transcript(fromPages: texts).trimmingCharacters(in: .whitespacesAndNewlines)
-        try? modelContext.save()
+        modelContext.saveReportingFailure()
     }
 
     private func rotateCurrentPage() async {

@@ -79,3 +79,22 @@ struct LetterDraftOrderTests {
         #expect(draft.transcript == "My own notes")
     }
 }
+
+struct SaveFailureMessageTests {
+    private struct Failure: LocalizedError {
+        var errorDescription: String?
+    }
+
+    @Test("Says what failed, the reason, and what to try")
+    func withReason() {
+        let message = SaveFailure.message(for: Failure(errorDescription: "The disk is full."))
+        #expect(message.hasPrefix("Mailbag couldn’t save your latest change. The disk is full."))
+        #expect(message.contains("free space"))
+    }
+
+    @Test("Still reads well without a reason")
+    func withoutReason() {
+        let message = SaveFailure.message(for: Failure(errorDescription: " "))
+        #expect(message == "Mailbag couldn’t save your latest change. If this keeps happening, check that your iPhone has free space, then restart Mailbag.")
+    }
+}

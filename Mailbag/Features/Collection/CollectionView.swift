@@ -262,7 +262,7 @@ struct CollectionView: View {
         .sheet(item: $editingPostcard) { postcard in
             EditPostcardView(postcard: postcard) {
                 modelContext.delete(postcard)
-                try? modelContext.save()
+                modelContext.saveReportingFailure()
             }
         }
         .sheet(isPresented: $showingSettings) {
@@ -489,7 +489,8 @@ struct CollectionView: View {
         var images: [UIImage] = []
         for item in items {
             if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                images.append(ImageProcessing.normalized(image))
+                // Redrawn upright off the main actor, so the screen doesn't stall.
+                images.append(await Task.detached(priority: .userInitiated) { ImageProcessing.normalized(image) }.value)
             }
         }
         importItems = []
