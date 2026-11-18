@@ -196,6 +196,8 @@ struct PillPicker<Option: Hashable>: View {
                 } label: {
                     Text(title(option))
                         .mailbagFont(.label)
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(isSelected ? Palette.paper : Palette.ink)
                         .padding(.horizontal, 18)
                         .frame(minHeight: 44)

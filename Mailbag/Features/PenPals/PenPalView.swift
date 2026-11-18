@@ -52,13 +52,16 @@ struct PenPalView: View {
         let items = self.items
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header(letterCount: penPal.letters?.count ?? 0, cardCount: penPal.postcards?.count ?? 0)
-                if case .yourTurn(let days) = status {
-                    yourTurnBanner(days: days)
-                        .padding(.top, 16)
+                PenPalProfileHeader(penPal: penPal)
+                LastLettersRow(penPal: penPal)
+                    .padding(.top, 20)
+                NavigationLink {
+                    PenPalInterestsView(penPal: penPal)
+                } label: {
+                    Text("See interests")
                 }
-                PenPalDetailsCard(penPal: penPal)
-                    .padding(.top, 16)
+                .buttonStyle(OutlineButtonStyle())
+                .padding(.top, 16)
                 if items.isEmpty {
                     Text("Start with your own letter to \(penPal.firstName) or with theirs. Every letter lines up here, back and forth.")
                         .mailbagFont(.body)
@@ -122,51 +125,6 @@ struct PenPalView: View {
     }
 
     // MARK: Sections
-
-    private func header(letterCount: Int, cardCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(penPal.name)
-                .mailbagFont(.title)
-                .foregroundStyle(Palette.ink)
-                .accessibilityAddTraits(.isHeader)
-            MonoLabel([
-                penPal.country.isEmpty ? nil : penPal.country,
-                "\(letterCount) \(letterCount == 1 ? "letter" : "letters")",
-                cardCount == 0 ? nil : "\(cardCount) \(cardCount == 1 ? "postcard" : "postcards")",
-            ].compactMap { $0 }.joined(separator: " · "))
-            if let average = Correspondence.averageTransitDays(penPal.exchanges) {
-                Text("Letters take about \(average) \(average == 1 ? "day" : "days") in the post")
-                    .mailbagFont(.caption)
-                    .foregroundStyle(Palette.inkMuted)
-            }
-        }
-    }
-
-    private func yourTurnBanner(days: Int) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                MonoLabel("Your turn", color: Palette.airmailRed)
-                Text("\(penPal.firstName)’s letter came \(CorrespondenceStatus.ago(days))")
-                    .mailbagFont(.caption)
-                    .foregroundStyle(Palette.ink)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Scan my reply") {
-                scanRequest = LetterScanRequest(penPal: penPal, direction: .sent)
-            }
-            .mailbagFont(.label)
-            .foregroundStyle(Palette.paper)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 44)
-            .background(Capsule().fill(Palette.airmailRed))
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.card))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.airmailRed, lineWidth: 1.5))
-        .accessibilityElement(children: .contain)
-    }
 
     private func timeline(_ items: [Item]) -> some View {
         let replyGaps = Dictionary(

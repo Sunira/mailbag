@@ -179,16 +179,19 @@ struct LetterDetailsSection: View {
 /// On a pen pal's page: everything you've kept about them, grouped.
 struct PenPalDetailsCard: View {
     let penPal: PenPal
+    var showsTitle = true
     @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         let details = penPal.sortedDetails
         if !details.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                Text("About \(penPal.firstName)")
-                    .mailbagFont(.cardTitle)
-                    .foregroundStyle(Palette.ink)
-                    .accessibilityAddTraits(.isHeader)
+                if showsTitle {
+                    Text("About \(penPal.firstName)")
+                        .mailbagFont(.cardTitle)
+                        .foregroundStyle(Palette.ink)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ForEach(PenPalDetail.Kind.allCases, id: \.self) { kind in
                     let group = details.filter { $0.kind == kind }
                     if !group.isEmpty {
@@ -213,6 +216,13 @@ struct PenPalDetailsCard: View {
 
     private func row(_ detail: PenPalDetail) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if detail.kind == .preference {
+                Image(systemName: InterestIcon.symbol(for: detail.text) ?? "circle.fill")
+                    .font(.system(size: InterestIcon.symbol(for: detail.text) == nil ? 6 : 15, weight: .medium))
+                    .foregroundStyle(Palette.airmailBlue)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+            }
             Text(detail.text)
                 .mailbagFont(.body)
                 .foregroundStyle(Palette.ink)

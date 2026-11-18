@@ -15,6 +15,12 @@ final class PenPal {
     var notes: String = ""
     var isArchived: Bool = false
     var createdAt: Date = Date.now
+    /// `PenPalGender` raw value; "" when not set.
+    var genderRaw: String = ""
+    /// Their photo, if you've added one. Otherwise a drawn portrait is shown.
+    @Attribute(.externalStorage) var photoData: Data?
+    /// Which drawn portrait (0–4) to show; -1 lets Mailbag pick one.
+    var avatarChoice: Int = -1
 
     @Relationship(deleteRule: .cascade, inverse: \Letter.penPal) var letters: [Letter]? = []
     /// Postcards swapped with this pen pal. These show only on the pen pal's screen.

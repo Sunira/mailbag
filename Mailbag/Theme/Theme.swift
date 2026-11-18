@@ -15,6 +15,9 @@ enum Palette {
     static let airmailBlue = Color(hex: 0x2F5DA8)
     static let night = Color(hex: 0x141B2E)
     static let success = Color(hex: 0x2E7A57)
+    /// Soft greyed pastels for small info tiles (a pen pal's last letters).
+    static let mistBlue = Color(hex: 0xE2E7EF)
+    static let mistRose = Color(hex: 0xEFE5E2)
 }
 
 extension Color {

@@ -1,7 +1,8 @@
 import SwiftUI
 import SwiftData
+import PhotosUI
 
-/// Add a pen pal, or change one's name, country, address and notes.
+/// Add a pen pal, or change their portrait, name, gender, country, address and notes.
 struct PenPalEditView: View {
     /// Nil to add a new pen pal.
     let penPal: PenPal?
@@ -13,6 +14,12 @@ struct PenPalEditView: View {
     @State private var country = ""
     @State private var address = ""
     @State private var notes = ""
+    @State private var gender: PenPalGender = .notSet
+    @State private var photoData: Data?
+    @State private var avatarChoice = -1
+    @State private var photoItem: PhotosPickerItem?
+    /// Stands in for "when they were added", so a new pen pal's automatic portrait doesn't change on save.
+    @State private var seed = Date.now
     @State private var hasLoaded = false
     @FocusState private var focus: Field?
 
@@ -33,6 +40,8 @@ struct PenPalEditView: View {
                 }
                 .padding(.top, 16)
 
+                portraitSection
+
                 field("Name") {
                     TextField("Aino Virtanen", text: $name)
                         .textContentType(.name)
@@ -41,6 +50,15 @@ struct PenPalEditView: View {
                         .onSubmit { focus = .country }
                         .mailbagFont(.body)
                         .fieldChrome()
+                }
+                field("Gender") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        PillPicker(options: PenPalGender.allCases, selection: $gender) { $0.title }
+                    }
+                    .scrollClipDisabled()
+                    Text("Picks which drawn portraits fit, when there’s no photo.")
+                        .mailbagFont(.caption)
+                        .foregroundStyle(Palette.inkMuted)
                 }
                 field("Country") {
                     TextField("Finland", text: $country)
@@ -93,6 +111,77 @@ struct PenPalEditView: View {
         .onAppear(perform: load)
     }
 
+    private var portraitSection: some View {
+        VStack(spacing: 14) {
+            Group {
+                if let photoData, let image = UIImage(data: photoData) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(Avatar.assetName(gender: gender, choice: avatarChoice, seed: seed)).resizable().scaledToFill()
+                }
+            }
+            .frame(width: 104, height: 104)
+            .clipShape(Circle())
+            .padding(4)
+            .background(Circle().fill(Palette.card))
+            .overlay(Circle().strokeBorder(Palette.hairline, lineWidth: 1))
+            .accessibilityHidden(true)
+
+            if photoData == nil {
+                HStack(spacing: 10) {
+                    ForEach(0..<Avatar.count, id: \.self) { index in
+                        let isChosen = Avatar.index(choice: avatarChoice, seed: seed) == index
+                        Button {
+                            avatarChoice = index
+                        } label: {
+                            Image("Avatars/\(Avatar.group(for: gender))-\(index + 1)")
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 44, height: 44)
+                                .clipShape(Circle())
+                                .overlay(Circle().strokeBorder(isChosen ? Palette.ink : .clear, lineWidth: 2).padding(-3))
+                                .frame(minWidth: 48, minHeight: 48)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Portrait \(index + 1)")
+                        .accessibilityAddTraits(isChosen ? .isSelected : [])
+                    }
+                }
+            }
+
+            HStack(spacing: 16) {
+                PhotosPicker(selection: $photoItem, matching: .images) {
+                    Text(photoData == nil ? "Use a photo" : "Choose another photo")
+                }
+                if photoData != nil {
+                    Button("Remove photo", role: .destructive) {
+                        photoData = nil
+                        photoItem = nil
+                    }
+                }
+            }
+            .mailbagFont(.label)
+            .foregroundStyle(Palette.airmailBlue)
+            .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity)
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            Task { await loadPhoto(item) }
+        }
+    }
+
+    /// A square-ish, small copy is plenty for a portrait.
+    private func loadPhoto(_ item: PhotosPickerItem) async {
+        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+        let small = await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let image = UIImage(data: data) else { return nil }
+            return ImageProcessing.storageData(for: image, maxDimension: 800)
+        }.value
+        if let small { photoData = small }
+    }
+
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             MonoLabel(title)
@@ -108,11 +197,16 @@ struct PenPalEditView: View {
         country = penPal.country
         address = penPal.address
         notes = penPal.notes
+        gender = penPal.gender
+        photoData = penPal.photoData
+        avatarChoice = penPal.avatarChoice
+        seed = penPal.createdAt
     }
 
     private func save() {
         let target = penPal ?? {
             let created = PenPal(name: trimmedName, country: "")
+            created.createdAt = seed
             modelContext.insert(created)
             return created
         }()
@@ -120,6 +214,9 @@ struct PenPalEditView: View {
         target.country = country.trimmingCharacters(in: .whitespacesAndNewlines)
         target.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         target.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        target.gender = gender
+        if target.photoData != photoData { target.photoData = photoData }
+        target.avatarChoice = avatarChoice
         try? modelContext.save()
         onSave(target)
         dismiss()
