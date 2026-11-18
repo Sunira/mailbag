@@ -185,7 +185,26 @@ struct LetterView: View {
         }
     }
 
+    /// Centred when every thumbnail fits; otherwise it scrolls sideways and keeps
+    /// the current page in view, so a long letter never widens the screen.
     private func filmstrip(_ pages: [LetterPage]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            filmstripRow(pages)
+                .frame(maxWidth: .infinity)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    filmstripRow(pages)
+                        .padding(.horizontal, 2)
+                }
+                .onAppear { proxy.scrollTo(pageIndex, anchor: .center) }
+                .onChange(of: pageIndex) { _, index in
+                    withAnimation(.snappy) { proxy.scrollTo(index, anchor: .center) }
+                }
+            }
+        }
+    }
+
+    private func filmstripRow(_ pages: [LetterPage]) -> some View {
         HStack(spacing: 10) {
             ForEach(Array(pages.enumerated()), id: \.element.persistentModelID) { index, page in
                 let isCurrent = index == pageIndex
@@ -208,6 +227,7 @@ struct LetterView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Page \(index + 1)")
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .id(index)
             }
             if letter.envelopeFrontData != nil {
                 Button(action: zoomEnvelope) {
@@ -222,7 +242,6 @@ struct LetterView: View {
                 .accessibilityHint("Opens the envelope full screen")
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
     private var transcript: some View {
