@@ -12,6 +12,11 @@ struct LetterView: View {
     @State private var confirmingDelete = false
     @State private var editingDates = false
     @FocusState private var transcriptFocused: Bool
+    @State private var reordering = false
+    @State private var confirmingReread = false
+    /// Who is reading the letter again ("Claude", or "this iPhone"), while it's happening.
+    @State private var rereadingWith: String?
+    @State private var rereadError: String?
 
     private struct ZoomTarget: Identifiable {
         let id = UUID()
@@ -47,6 +52,11 @@ struct LetterView: View {
                 transcript
                     .padding(.top, 12)
 
+                if letter.direction == .received {
+                    LetterDetailsSection(letter: letter)
+                        .padding(.top, 16)
+                }
+
                 if letter.direction == .sent, letter.receivedDate == nil {
                     Button("Mark as arrived today") {
                         letter.receivedDate = .now
@@ -76,6 +86,17 @@ struct LetterView: View {
                     Button("Rotate this page", systemImage: "rotate.right") {
                         Task { await rotateCurrentPage() }
                     }
+                    if letter.pageCount > 1 {
+                        Button("Reorder pages", systemImage: "arrow.up.arrow.down") { reordering = true }
+                    }
+                    Button("Read again with \(rereadProviderName)", systemImage: "text.viewfinder") {
+                        if letter.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Task { await reread() }
+                        } else {
+                            confirmingReread = true
+                        }
+                    }
+                    .disabled(rereadingWith != nil)
                     Divider()
                     Button("Delete letter", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                 } label: {
@@ -100,6 +121,14 @@ struct LetterView: View {
             }
         } message: {
             Text("Every scanned page of it is deleted too.")
+        }
+        .confirmationDialog("Read the letter again?", isPresented: $confirmingReread, titleVisibility: .visible) {
+            Button("Read again with \(rereadProviderName)") { Task { await reread() } }
+        } message: {
+            Text("The transcript is replaced with a fresh reading, including any changes you made to it.")
+        }
+        .sheet(isPresented: $reordering) {
+            ReorderPagesView(letter: letter)
         }
         .fullScreenCover(item: $zooming) { target in
             PageZoomViewer(images: target.images, titles: target.titles, index: target.start)
@@ -201,7 +230,17 @@ struct LetterView: View {
             HStack {
                 MonoLabel("Transcript")
                 Spacer()
-                MonoLabel("Tap to edit")
+                if let rereadingWith {
+                    ProgressView().controlSize(.small)
+                    MonoLabel("Reading with \(rereadingWith)")
+                } else {
+                    MonoLabel("Tap to edit")
+                }
+            }
+            if let rereadError {
+                Text(rereadError)
+                    .mailbagFont(.caption)
+                    .foregroundStyle(Palette.airmailRed)
             }
             TextField("Nothing read yet. Type it here if you like.", text: $letter.transcript, axis: .vertical)
                 .mailbagFont(.message)
@@ -226,6 +265,42 @@ struct LetterView: View {
         let sides = [letter.envelopeFrontData, letter.envelopeBackData].compactMap { $0.flatMap(UIImage.init(data:)) }
         guard !sides.isEmpty else { return }
         zooming = ZoomTarget(images: sides, start: 0, titles: ["Envelope front", "Envelope back"])
+    }
+
+    /// "Claude" or "OpenAI" when AI reading is set up in Settings, otherwise the iPhone itself.
+    private var rereadProviderName: String {
+        AIReader.configured()?.provider.title ?? "this iPhone"
+    }
+
+    /// Reads every page again with whatever Settings has chosen, and replaces the transcript.
+    private func reread() async {
+        let pages = self.pages
+        let reader = AIReader.configured()
+        let providerName = reader?.provider.title ?? "this iPhone"
+        rereadingWith = providerName
+        rereadError = nil
+        defer { rereadingWith = nil }
+
+        let datas = pages.map(\.imageData)
+        let images = await Task.detached(priority: .userInitiated) { datas.compactMap { $0.flatMap(UIImage.init(data:)) } }.value
+        guard !images.isEmpty, images.count == pages.count else {
+            rereadError = "Some pages couldn’t be opened, so the letter wasn’t read again."
+            return
+        }
+        let texts: [String]
+        if let reader {
+            do {
+                texts = try await LetterReader.withAI(images, reader: reader)
+            } catch {
+                rereadError = "\(providerName) couldn’t read it: \(error.localizedDescription) The transcript wasn’t changed."
+                return
+            }
+        } else {
+            texts = await LetterReader.onDevice(images)
+        }
+        for (page, text) in zip(pages, texts) { page.recognizedText = text }
+        letter.transcript = LetterText.transcript(fromPages: texts).trimmingCharacters(in: .whitespacesAndNewlines)
+        try? modelContext.save()
     }
 
     private func rotateCurrentPage() async {

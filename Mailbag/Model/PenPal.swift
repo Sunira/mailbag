@@ -20,6 +20,8 @@ final class PenPal {
     /// Postcards swapped with this pen pal. These show only on the pen pal's screen.
     /// Deleting a pen pal asks first whether these go back to the Mailbag or are deleted too.
     @Relationship(deleteRule: .nullify, inverse: \Postcard.penPal) var postcards: [Postcard]? = []
+    /// What you've learned about them from their letters: likes, life events, dates.
+    @Relationship(deleteRule: .cascade, inverse: \PenPalDetail.penPal) var details: [PenPalDetail]? = []
 
     init(name: String, country: String, address: String = "", notes: String = "") {
         self.name = name
@@ -47,6 +49,8 @@ final class Letter {
     @Relationship(deleteRule: .cascade, inverse: \LetterPage.letter) var pages: [LetterPage]? = []
     @Attribute(.externalStorage) var envelopeFrontData: Data?
     @Attribute(.externalStorage) var envelopeBackData: Data?
+    /// Profile details found in this letter. They stay on the profile if the letter is deleted.
+    @Relationship(deleteRule: .nullify, inverse: \PenPalDetail.letter) var details: [PenPalDetail]? = []
 
     var direction: PostcardDirection {
         get { PostcardDirection(rawValue: directionRaw) ?? .received }
@@ -92,5 +96,98 @@ final class LetterPage {
         self.index = index
         self.imageData = imageData
         self.thumbnailData = thumbnailData
+    }
+}
+
+/// Something worth remembering about a pen pal, usually found in one of their letters.
+@Model
+final class PenPalDetail {
+    /// `PenPalDetail.Kind` raw value.
+    var kindRaw: String = Kind.preference.rawValue
+    var text: String = ""
+    /// The date's parts, each 0 when the letter didn't say (birthdays often come without a year).
+    var year: Int = 0
+    var month: Int = 0
+    var day: Int = 0
+    var createdAt: Date = Date.now
+
+    var penPal: PenPal?
+    /// The letter it came from, if any.
+    var letter: Letter?
+
+    enum Kind: String, CaseIterable, Sendable {
+        case preference, lifeEvent, date
+    }
+
+    var kind: Kind {
+        get { Kind(rawValue: kindRaw) ?? .preference }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    var partialDate: PartialDate {
+        get { PartialDate(year: year, month: month, day: day) }
+        set { year = newValue.year; month = newValue.month; day = newValue.day }
+    }
+
+    init(kind: Kind, text: String, date: PartialDate = PartialDate()) {
+        self.kindRaw = kind.rawValue
+        self.text = text
+        self.year = date.year
+        self.month = date.month
+        self.day = date.day
+        self.createdAt = .now
+    }
+}
+
+/// A date that may be missing its year, or its day. 0 means not known.
+struct PartialDate: Equatable, Sendable {
+    var year = 0
+    var month = 0
+    var day = 0
+
+    var isEmpty: Bool { year == 0 && month == 0 }
+
+    /// "2027-03-14", "2027-03", "2027" or "--03-14" (no year); anything else is no date.
+    init?(iso text: String) {
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        func number(_ s: String, _ range: ClosedRange<Int>) -> Int? {
+            guard let n = Int(s), range.contains(n) else { return nil }
+            return n
+        }
+        switch parts.count {
+        case 1:
+            guard let y = number(parts[0], 1...9999), parts[0].count == 4 else { return nil }
+            self.init(year: y)
+        case 2:
+            guard let y = number(parts[0], 1...9999), let m = number(parts[1], 1...12) else { return nil }
+            self.init(year: y, month: m)
+        case 3:
+            guard let y = number(parts[0], 1...9999), let m = number(parts[1], 1...12), let d = number(parts[2], 1...31) else { return nil }
+            self.init(year: y, month: m, day: d)
+        case 4 where parts[0].isEmpty && parts[1].isEmpty:
+            guard let m = number(parts[2], 1...12), let d = number(parts[3], 1...31) else { return nil }
+            self.init(month: m, day: d)
+        default:
+            return nil
+        }
+    }
+
+    init(year: Int = 0, month: Int = 0, day: Int = 0) {
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+
+    /// "14 Mar 2027", "Mar 14", "Mar 2027" or "2027", in the user's locale. Nil when empty.
+    var formatted: String? {
+        let calendar = Calendar(identifier: .gregorian)
+        guard year > 0 || month > 0,
+              let date = calendar.date(from: DateComponents(year: year > 0 ? year : 2000, month: max(month, 1), day: max(day, 1)))
+        else { return nil }
+        var style = Date.FormatStyle(date: .omitted, time: .omitted)
+        if year > 0 { style = style.year() }
+        if month > 0 { style = style.month(.abbreviated) }
+        if month > 0, day > 0 { style = style.day() }
+        return date.formatted(style)
     }
 }

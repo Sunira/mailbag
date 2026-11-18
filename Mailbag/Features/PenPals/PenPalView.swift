@@ -57,6 +57,8 @@ struct PenPalView: View {
                     yourTurnBanner(days: days)
                         .padding(.top, 16)
                 }
+                PenPalDetailsCard(penPal: penPal)
+                    .padding(.top, 16)
                 if items.isEmpty {
                     Text("Start with your own letter to \(penPal.firstName) or with theirs. Every letter lines up here, back and forth.")
                         .mailbagFont(.body)

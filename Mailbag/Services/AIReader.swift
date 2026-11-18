@@ -117,6 +117,42 @@ struct AIReading: Equatable, Sendable, Decodable {
     }
 }
 
+/// A profile detail the AI found in a letter, before the user chooses to keep it.
+struct FoundDetail: Equatable, Sendable, Identifiable {
+    let id = UUID()
+    var kind: PenPalDetail.Kind
+    var text: String
+    var date: PartialDate
+
+    static func == (a: Self, b: Self) -> Bool { a.kind == b.kind && a.text == b.text && a.date == b.date }
+
+    static func parse(_ reply: String) throws -> [FoundDetail] {
+        struct Reply: Decodable {
+            struct Item: Decodable { var kind: String?; var text: String?; var date: String? }
+            var details: [Item]?
+        }
+        guard
+            let start = reply.firstIndex(of: "{"),
+            let end = reply.lastIndex(of: "}"),
+            start < end,
+            let decoded = try? JSONDecoder().decode(Reply.self, from: Data(reply[start...end].utf8))
+        else { throw AIReaderError.unreadableResponse }
+
+        var seen = Set<String>()
+        return (decoded.details ?? []).compactMap { item in
+            let text = (item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, seen.insert(text.lowercased()).inserted else { return nil }
+            let kind: PenPalDetail.Kind = switch item.kind?.lowercased() {
+            case "life_event", "lifeevent", "event": .lifeEvent
+            case "date": .date
+            default: .preference
+            }
+            let date = kind == .preference ? PartialDate() : (item.date.flatMap(PartialDate.init(iso:)) ?? PartialDate())
+            return FoundDetail(kind: kind, text: text, date: date)
+        }
+    }
+}
+
 enum AIReaderError: LocalizedError, Equatable {
     case missingKey
     case imageEncoding
@@ -209,6 +245,35 @@ struct AIReader: Sendable {
             let reply = try? JSONDecoder().decode(Reply.self, from: Data(text[start...end].utf8))
         else { throw AIReaderError.unreadableResponse }
         return (reply.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Asks for what's worth remembering about a pen pal in one of their letters.
+    /// Text only (the transcript), so it's cheap.
+    func findDetails(in transcript: String, from name: String, letterDate: Date, alreadyKnown: [String]) async throws -> [FoundDetail] {
+        let prompt = Self.detailsPrompt(transcript: transcript, name: name, letterDate: letterDate, alreadyKnown: alreadyKnown)
+        let text = try await send(makeRequest(jpeg: nil, prompt: prompt, maxTokens: 2048))
+        return try FoundDetail.parse(text)
+    }
+
+    static func detailsPrompt(transcript: String, name: String, letterDate: Date, alreadyKnown: [String]) -> String {
+        let day = letterDate.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        let known = alreadyKnown.isEmpty ? "nothing yet" : alreadyKnown.map { "- \($0)" }.joined(separator: "\n")
+        return """
+        Below is a letter my pen pal \(name) wrote to me, dated \(day). List what's worth remembering about \(name) when I write back. Reply with only a JSON object, no other text:
+        {"details": [{"kind": "preference" | "life_event" | "date", "text": string, "date": string or null}]}
+
+        - preference: something \(name) likes, dislikes, collects, or is interested in (e.g. "Collects stamps with birds").
+        - life_event: something important happening or that happened in \(name)'s life or family: a new job, a move, a wedding, a new pet, an illness, a big trip.
+        - date: a date worth remembering, such as a birthday, anniversary, exam or trip. text names the occasion (e.g. "Birthday", "Sister's wedding").
+        - date field: for life events and dates, when the letter says when: "YYYY-MM-DD", "YYYY-MM", "YYYY", or "--MM-DD" when the year isn't known. Work out relative dates ("next Friday", "in two weeks") from the letter's date. Otherwise null.
+        - text: short (under 12 words), in English, about \(name) in the third person. Only what the letter actually says; don't guess. Leave out small talk, the weather, and anything about me.
+        - Leave out what I already know:
+        \(known)
+        - Use {"details": []} if there's nothing new.
+
+        The letter:
+        \(transcript)
+        """
     }
 
     /// A tiny text-only request, used by Settings to check the key and model.

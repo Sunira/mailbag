@@ -60,11 +60,7 @@ final class LetterDraft: Identifiable {
     func readPages() async {
         aiTask?.cancel()
         isReading = true
-        var texts: [String] = []
-        for page in pages {
-            let lines = await TextRecognizer.lines(in: page)
-            texts.append(LetterText.pageText(from: lines))
-        }
+        let texts = await LetterReader.onDevice(pages)
         isReading = false
         useAutoTexts(texts)
 
@@ -84,14 +80,7 @@ final class LetterDraft: Identifiable {
         aiStatus = .reading(provider: name)
         let snapshot = pages
         do {
-            let texts = try await withThrowingTaskGroup(of: (Int, String).self) { group in
-                for (index, page) in snapshot.enumerated() {
-                    group.addTask { (index, try await reader.readLetterPage(page)) }
-                }
-                var texts = Array(repeating: "", count: snapshot.count)
-                for try await (index, text) in group { texts[index] = text }
-                return texts
-            }
+            let texts = try await LetterReader.withAI(snapshot, reader: reader)
             guard !Task.isCancelled else { return }
             // Pages may have been moved or removed while they were being read.
             let byPage = Dictionary(zip(snapshot.map(ObjectIdentifier.init), texts), uniquingKeysWith: { a, _ in a })
@@ -176,6 +165,30 @@ final class LetterDraft: Identifiable {
         }
         try? context.save()
         return letter
+    }
+}
+
+/// Reads a letter's pages, one text per page.
+enum LetterReader {
+    static func onDevice(_ pages: [UIImage]) async -> [String] {
+        var texts: [String] = []
+        for page in pages {
+            let lines = await TextRecognizer.lines(in: page)
+            texts.append(LetterText.pageText(from: lines))
+        }
+        return texts
+    }
+
+    /// Every page at once. Throws if any page fails, so a letter is never half AI, half on-device.
+    static func withAI(_ pages: [UIImage], reader: AIReader) async throws -> [String] {
+        try await withThrowingTaskGroup(of: (Int, String).self) { group in
+            for (index, page) in pages.enumerated() {
+                group.addTask { (index, try await reader.readLetterPage(page)) }
+            }
+            var texts = Array(repeating: "", count: pages.count)
+            for try await (index, text) in group { texts[index] = text }
+            return texts
+        }
     }
 }
 

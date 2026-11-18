@@ -112,3 +112,53 @@ struct AIReaderRequestTests {
         #expect(max(sent.size.width, sent.size.height) * sent.scale <= 1280)
     }
 }
+
+struct FoundDetailParseTests {
+    @Test("Reads kinds, texts and dates, and drops blanks and repeats")
+    func kinds() throws {
+        let reply = """
+        ```json
+        {"details": [
+          {"kind": "preference", "text": "Collects stamps with birds", "date": "2027-01-01"},
+          {"kind": "life_event", "text": "Moved to Tampere", "date": "2026-09"},
+          {"kind": "date", "text": "Birthday", "date": "--03-14"},
+          {"kind": "date", "text": "Sister's wedding", "date": "2027-06-12"},
+          {"kind": "preference", "text": "collects stamps with birds", "date": null},
+          {"kind": "preference", "text": "  ", "date": null}
+        ]}
+        ```
+        """
+        let details = try FoundDetail.parse(reply)
+        #expect(details.map(\.text) == ["Collects stamps with birds", "Moved to Tampere", "Birthday", "Sister's wedding"])
+        #expect(details.map(\.kind) == [.preference, .lifeEvent, .date, .date])
+        #expect(details[0].date.isEmpty) // preferences never carry a date
+        #expect(details[1].date == PartialDate(year: 2026, month: 9))
+        #expect(details[2].date == PartialDate(month: 3, day: 14))
+        #expect(details[3].date == PartialDate(year: 2027, month: 6, day: 12))
+    }
+
+    @Test("An empty list is fine; no JSON is an error")
+    func emptyAndBad() throws {
+        #expect(try FoundDetail.parse(#"{"details": []}"#).isEmpty)
+        #expect(throws: AIReaderError.unreadableResponse) { try FoundDetail.parse("Nothing here.") }
+    }
+
+    @Test("Partial dates parse only when they make sense")
+    func partialDates() {
+        #expect(PartialDate(iso: "2027") == PartialDate(year: 2027))
+        #expect(PartialDate(iso: "--12-25") == PartialDate(month: 12, day: 25))
+        #expect(PartialDate(iso: "2027-13-01") == nil)
+        #expect(PartialDate(iso: "soon") == nil)
+        #expect(PartialDate(iso: "27") == nil)
+        #expect(PartialDate().formatted == nil)
+    }
+
+    @Test("The prompt names the pen pal, the letter's date and what's known")
+    func prompt() {
+        let date = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: .gmt, year: 2026, month: 11, day: 2, hour: 12))!
+        let prompt = AIReader.detailsPrompt(transcript: "Hei!", name: "Aino", letterDate: date, alreadyKnown: ["Has a cat called Kuu"])
+        #expect(prompt.contains("Aino wrote to me, dated 2026-11-02"))
+        #expect(prompt.contains("- Has a cat called Kuu"))
+        #expect(prompt.hasSuffix("Hei!"))
+    }
+}
