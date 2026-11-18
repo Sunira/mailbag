@@ -172,7 +172,7 @@ struct LetterDetailsSection: View {
             detail.penPal = penPal
             detail.letter = letter
         }
-        try? modelContext.save()
+        modelContext.saveReportingFailure()
         chosen = []
         phase = .idle
     }
@@ -244,7 +244,7 @@ struct PenPalDetailsCard: View {
 
     private func remove(_ detail: PenPalDetail) {
         modelContext.delete(detail)
-        try? modelContext.save()
+        modelContext.saveReportingFailure()
     }
 }
 

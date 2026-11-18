@@ -133,6 +133,12 @@ final class ReviewDraft: Identifiable {
         await task.value
     }
 
+    /// Stops an AI reading still under way (and its cost), e.g. when Review closes.
+    func cancelReading() {
+        aiTask?.cancel()
+        aiTask = nil
+    }
+
     private func readWithAI(_ reader: AIReader) async {
         let name = reader.provider.title
         aiStatus = .reading(provider: name)

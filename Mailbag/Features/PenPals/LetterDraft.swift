@@ -25,6 +25,8 @@ final class LetterDraft: Identifiable {
 
     private(set) var isReading = false
     private(set) var isSaving = false
+    /// Set when saving failed; the letter wasn't kept, so Review stays open to try again.
+    var saveError: String?
     /// What was read from each page, by the page image itself rather than its position,
     /// so a reading that finishes after pages were moved or removed still lands right.
     /// Only pages still in `pages` are kept, so an identifier is never reused.
@@ -202,7 +204,14 @@ final class LetterDraft: Identifiable {
             context.insert(page)
             page.letter = letter
         }
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            // Take it back out, so trying again doesn't save the letter twice.
+            context.delete(letter)
+            saveError = "The letter wasn’t saved. \(error.localizedDescription) Try again."
+            return nil
+        }
         return letter
     }
 }

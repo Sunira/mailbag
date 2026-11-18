@@ -53,6 +53,7 @@ struct LetterReviewView: View {
         .onDisappear { draft.cancelReading() }
         // A swipe shouldn't throw away a scanned letter; the X asks first.
         .interactiveDismissDisabled()
+        .saveFailureAlert($draft.saveError)
         .confirmationDialog("Discard this letter?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Discard \(draft.pages.count) \(draft.pages.count == 1 ? "page" : "pages")", role: .destructive) { dismiss() }
             Button("Keep reviewing", role: .cancel) {}

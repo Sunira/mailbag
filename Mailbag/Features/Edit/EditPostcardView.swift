@@ -27,6 +27,7 @@ struct EditPostcardView: View {
     }
     @State private var confirmingDiscard = false
     @State private var isSaving = false
+    @State private var saveErrorMessage: String?
 
     /// Called after the user confirms deleting the card and this sheet has closed.
     /// The presenter does the deleting, since it may need to leave the card's screen first.
@@ -63,6 +64,7 @@ struct EditPostcardView: View {
         .background(Palette.paper.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .interactiveDismissDisabled(hasChanges || isSaving)
+        .saveFailureAlert($saveErrorMessage)
         .task { await loadPreviews() }
         .fullScreenCover(item: $cropRequest) { request in
             CardCropView(request: request) { cropped in
@@ -382,7 +384,14 @@ struct EditPostcardView: View {
                 await postcard.rotate(side, quarterTurns: quarterTurns)
             }
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            // The changes stay in place (and are saved again later); stay open so they can be retried.
+            isSaving = false
+            saveErrorMessage = "Your changes weren’t saved. \(error.localizedDescription) Try again."
+            return
+        }
         isSaving = false
         dismiss()
     }

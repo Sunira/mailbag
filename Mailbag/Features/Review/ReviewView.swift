@@ -21,6 +21,7 @@ struct ReviewView: View {
     @State private var cropRequest: CropRequest?
     @State private var messageAreaRequest: MessageAreaRequest?
     @State private var photoErrorMessage: String?
+    @State private var saveErrorMessage: String?
     /// Shown after saving when the card adds a country; waits behind a Photos error alert.
     @State private var newCountry: NewCountryMoment?
     @State private var pendingNewCountry: NewCountryMoment?
@@ -46,12 +47,19 @@ struct ReviewView: View {
         .background(Palette.paper.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .task { await draft.prepare() }
+        // Review is closing, not just covered by the crop screen or the new-country
+        // moment (a full-screen cover can make this fire), so stop any AI reading.
+        .onDisappear {
+            guard cropRequest == nil, newCountry == nil else { return }
+            draft.cancelReading()
+        }
         .fullScreenCover(item: $cropRequest) { request in
             CardCropView(request: request) { cropped in
                 Task { await draft.applyCrop(cropped, to: request.side) }
             }
         }
         .interactiveDismissDisabled(isSaving || newCountry != nil)
+        .saveFailureAlert($saveErrorMessage)
         .fullScreenCover(item: $newCountry) { moment in
             NewCountryView(moment: moment) {
                 dismiss()
@@ -326,7 +334,16 @@ struct ReviewView: View {
         let postcard = await draft.makePostcard()
         modelContext.insert(postcard)
         postcard.penPal = draft.penPal  // linked after inserting, as SwiftData needs
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            // Take it back out, so trying again doesn't save the card twice. Review stays open.
+            modelContext.delete(postcard)
+            pendingNewCountry = nil
+            isSaving = false
+            saveErrorMessage = "The card wasn’t saved. \(error.localizedDescription) Try again."
+            return
+        }
         // Cut the stamps off the back for the Stamps page; it finishes after Review closes.
         let back = draft.back
         Task { await postcard.findStamps(in: back) }
