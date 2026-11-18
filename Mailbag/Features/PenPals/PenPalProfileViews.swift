@@ -206,10 +206,13 @@ struct PenPalInterestsView: View {
                     PenPalDetailsCard(penPal: penPal, showsTitle: false)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
             .padding(.vertical, 8)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.paper.ignoresSafeArea())
+        .containerBackground(Palette.paper, for: .navigation)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
     }
