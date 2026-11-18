@@ -2,6 +2,11 @@ import SwiftUI
 import SwiftData
 import PhotosUI
 
+/// Pushes a pen pal's interests page (see `CollectionView`'s destinations).
+struct PenPalInterestsRoute: Hashable {
+    let penPal: PenPal
+}
+
 /// One pen pal: every letter (and postcard) back and forth, newest first,
 /// theirs on the left and yours on the right.
 struct PenPalView: View {
@@ -11,6 +16,9 @@ struct PenPalView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var confirmingDelete = false
+    /// Set when the pen pal is deleted (true keeps their postcards). We leave the screen
+    /// first and only delete once it's gone, so nothing redraws from a deleted pen pal.
+    @State private var pendingDelete: Bool?
     @State private var scanRequest: LetterScanRequest?
 
     // Scanning a postcard swapped with this pen pal
@@ -55,9 +63,8 @@ struct PenPalView: View {
                 PenPalProfileHeader(penPal: penPal)
                 LastLettersRow(penPal: penPal)
                     .padding(.top, 20)
-                NavigationLink {
-                    PenPalInterestsView(penPal: penPal)
-                } label: {
+                // By value, like every other push: the Mailbag's stack is driven by a path.
+                NavigationLink(value: PenPalInterestsRoute(penPal: penPal)) {
                     Text("See interests")
                 }
                 .buttonStyle(OutlineButtonStyle())
@@ -101,6 +108,10 @@ struct PenPalView: View {
             }
         } message: {
             Text("Their letters and every scanned page are deleted too.")
+        }
+        .onDisappear {
+            guard let keepingPostcards = pendingDelete else { return }
+            performDelete(keepingPostcards: keepingPostcards)
         }
         .letterScanFlow($scanRequest)
         .fullScreenCover(isPresented: $scanningPostcard, onDismiss: beginPostcardReview) {
@@ -289,6 +300,11 @@ struct PenPalView: View {
     // MARK: Actions
 
     private func delete(keepingPostcards: Bool) {
+        pendingDelete = keepingPostcards
+        dismiss()
+    }
+
+    private func performDelete(keepingPostcards: Bool) {
         for postcard in penPal.postcards ?? [] {
             if keepingPostcards {
                 postcard.penPal = nil
@@ -298,7 +314,6 @@ struct PenPalView: View {
         }
         modelContext.delete(penPal)
         try? modelContext.save()
-        dismiss()
     }
 
     private func startPostcardScan() {

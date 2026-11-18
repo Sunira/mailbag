@@ -49,6 +49,14 @@ enum ImageProcessing {
         normalized(image, maxDimension: maxDimension).jpegData(compressionQuality: storageQuality)
     }
 
+    /// Re-encodes as JPEG and returns an image backed by that data, so a letter page
+    /// waiting in memory costs a megabyte or two instead of a ~30 MB decoded bitmap.
+    /// Pages of a long letter are held this way until they're saved.
+    static func compacted(_ image: UIImage, quality: CGFloat = 0.95) -> UIImage {
+        guard let data = image.jpegData(compressionQuality: quality), let compact = UIImage(data: data) else { return image }
+        return compact
+    }
+
     static func thumbnailData(for image: UIImage) -> Data? {
         normalized(image, maxDimension: 640).jpegData(compressionQuality: 0.8)
     }

@@ -25,8 +25,16 @@ final class LetterDraft: Identifiable {
 
     private(set) var isReading = false
     private(set) var isSaving = false
-    private var pageTexts: [String] = []
+    /// What was read from each page, by the page image itself rather than its position,
+    /// so a reading that finishes after pages were moved or removed still lands right.
+    /// Only pages still in `pages` are kept, so an identifier is never reused.
+    private var textByPage: [ObjectIdentifier: String] = [:]
     private var autoTranscript = ""
+
+    /// Each page's text, in the current page order.
+    private var pageTexts: [String] {
+        pages.map { textByPage[ObjectIdentifier($0)] ?? "" }
+    }
 
     init(pages: [UIImage], originals: [UIImage?] = [], envelope: [UIImage], penPal: PenPal?, direction: PostcardDirection = .received) {
         self.pages = pages
@@ -60,9 +68,11 @@ final class LetterDraft: Identifiable {
     func readPages() async {
         aiTask?.cancel()
         isReading = true
-        let texts = await LetterReader.onDevice(pages)
+        let snapshot = pages
+        let texts = await LetterReader.onDevice(snapshot)
         isReading = false
-        useAutoTexts(texts)
+        guard !Task.isCancelled else { return }
+        useAutoTexts(texts, for: snapshot)
 
         guard let reader = AIReader.configured() else {
             aiStatus = .off
@@ -70,7 +80,18 @@ final class LetterDraft: Identifiable {
         }
         let task = Task { await readWithAI(reader) }
         aiTask = task
-        await task.value
+        // Closing Review cancels this, and with it the AI requests (and their cost).
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Stops any AI reading still under way, e.g. when Review is closed.
+    func cancelReading() {
+        aiTask?.cancel()
+        aiTask = nil
     }
 
     /// Every page goes at once; the transcript only changes if all of them were read,
@@ -82,9 +103,7 @@ final class LetterDraft: Identifiable {
         do {
             let texts = try await LetterReader.withAI(snapshot, reader: reader)
             guard !Task.isCancelled else { return }
-            // Pages may have been moved or removed while they were being read.
-            let byPage = Dictionary(zip(snapshot.map(ObjectIdentifier.init), texts), uniquingKeysWith: { a, _ in a })
-            useAutoTexts(pages.map { byPage[ObjectIdentifier($0)] ?? "" })
+            useAutoTexts(texts, for: snapshot)
             aiStatus = .done(provider: name)
         } catch {
             guard !Task.isCancelled else { return }
@@ -92,9 +111,27 @@ final class LetterDraft: Identifiable {
         }
     }
 
-    private func useAutoTexts(_ texts: [String]) {
-        pageTexts = texts
-        let joined = LetterText.transcript(fromPages: texts)
+    /// Files a reading of `snapshot` under each page still in the letter (pages may have
+    /// been moved or removed while they were being read), then updates the transcript.
+    private func useAutoTexts(_ texts: [String], for snapshot: [UIImage]) {
+        let current = Set(pages.map(ObjectIdentifier.init))
+        for (page, text) in zip(snapshot, texts) where current.contains(ObjectIdentifier(page)) {
+            textByPage[ObjectIdentifier(page)] = text
+        }
+        pagesChanged()
+    }
+
+    #if DEBUG
+    /// For tests: files a reading of the current pages as if it had just come back.
+    func testUseTexts(_ texts: [String]) { useAutoTexts(texts, for: pages) }
+    #endif
+
+    /// Keeps the transcript in page order after a reading, a move or a removal,
+    /// unless it has been edited, and forgets pages that are gone.
+    private func pagesChanged() {
+        let current = Set(pages.map(ObjectIdentifier.init))
+        textByPage = textByPage.filter { current.contains($0.key) }
+        let joined = LetterText.transcript(fromPages: pageTexts)
         if transcript.isEmpty || transcript == autoTranscript {
             transcript = joined
         }
@@ -106,14 +143,14 @@ final class LetterDraft: Identifiable {
         guard pages.indices.contains(index), pages.indices.contains(target) else { return }
         pages.swapAt(index, target)
         originals.swapAt(index, target)
-        if pageTexts.indices.contains(index), pageTexts.indices.contains(target) { pageTexts.swapAt(index, target) }
+        pagesChanged()
     }
 
     func removePage(at index: Int) {
         guard pages.indices.contains(index), pages.count > 1 else { return }
         pages.remove(at: index)
         originals.remove(at: index)
-        if pageTexts.indices.contains(index) { pageTexts.remove(at: index) }
+        pagesChanged()
     }
 
     func canUndoCrop(at index: Int) -> Bool {
@@ -126,6 +163,7 @@ final class LetterDraft: Identifiable {
         guard canUndoCrop(at: index), let original = originals[index] else { return }
         pages[index] = original
         originals[index] = nil
+        pagesChanged()
         await readPages()
     }
 
@@ -139,6 +177,7 @@ final class LetterDraft: Identifiable {
         defer { isSaving = false }
         let maxEdge = ScanSize.current.longEdge
         let pageImages = pages
+        let texts = pageTexts
         let envelopeImages = envelope
         let encoded = await Task.detached(priority: .userInitiated) { () -> (pages: [(Data?, Data?)], envelope: [Data?]) in
             (
@@ -159,7 +198,7 @@ final class LetterDraft: Identifiable {
         letter.penPal = penPal
         for (index, data) in encoded.pages.enumerated() {
             let page = LetterPage(index: index, imageData: data.0, thumbnailData: data.1)
-            page.recognizedText = pageTexts.indices.contains(index) ? pageTexts[index] : ""
+            page.recognizedText = texts.indices.contains(index) ? texts[index] : ""
             context.insert(page)
             page.letter = letter
         }
@@ -179,14 +218,25 @@ enum LetterReader {
         return texts
     }
 
-    /// Every page at once. Throws if any page fails, so a letter is never half AI, half on-device.
+    /// Pages read at the same time. More than a few at once runs into the
+    /// providers' rate limits on smaller accounts.
+    static let maxConcurrentPages = 3
+
+    /// A few pages at a time. Throws if any page fails, so a letter is never half AI, half on-device.
     static func withAI(_ pages: [UIImage], reader: AIReader) async throws -> [String] {
         try await withThrowingTaskGroup(of: (Int, String).self) { group in
-            for (index, page) in pages.enumerated() {
-                group.addTask { (index, try await reader.readLetterPage(page)) }
+            var queue = Array(pages.enumerated()).makeIterator()
+            for _ in 0..<maxConcurrentPages {
+                guard let item = queue.next() else { break }
+                group.addTask { (item.offset, try await reader.readLetterPage(item.element)) }
             }
             var texts = Array(repeating: "", count: pages.count)
-            for try await (index, text) in group { texts[index] = text }
+            for try await (index, text) in group {
+                texts[index] = text
+                if let item = queue.next() {
+                    group.addTask { (item.offset, try await reader.readLetterPage(item.element)) }
+                }
+            }
             return texts
         }
     }

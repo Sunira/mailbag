@@ -323,7 +323,7 @@ struct ReviewView: View {
     private func save() async {
         isSaving = true
         pendingNewCountry = newCountryMoment()
-        let postcard = draft.makePostcard()
+        let postcard = await draft.makePostcard()
         modelContext.insert(postcard)
         postcard.penPal = draft.penPal  // linked after inserting, as SwiftData needs
         try? modelContext.save()

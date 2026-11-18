@@ -297,3 +297,30 @@ struct CropButton: View {
         .accessibilityLabel("Crop the \(side.title.lowercased())")
     }
 }
+
+/// A large in-memory image drawn small: a downscaled copy is made off the main
+/// actor, so a strip of full-size pages never decodes every one at full size.
+struct ThumbnailImage: View {
+    let image: UIImage
+    var contentMode: ContentMode = .fit
+    /// Long edge of the thumbnail, in pixels.
+    var maxPixels: CGFloat = 480
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(uiImage: thumbnail).resizable()
+            } else {
+                Palette.card
+            }
+        }
+        .aspectRatio(image.size, contentMode: contentMode)
+        .task(id: ObjectIdentifier(image)) {
+            let longest = max(image.size.width, image.size.height)
+            let scale = longest > 0 ? min(1, maxPixels / longest) : 1
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            thumbnail = await image.byPreparingThumbnail(ofSize: size) ?? image
+        }
+    }
+}

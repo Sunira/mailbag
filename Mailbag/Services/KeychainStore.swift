@@ -18,7 +18,8 @@ enum KeychainStore {
         return String(data: data, encoding: .utf8)
     }
 
-    /// Saves the value, or removes it when nil or blank.
+    /// Saves the value, or removes it when nil or blank. The saved item is updated in
+    /// place, so if saving fails the previous key is still there.
     @discardableResult
     static func set(_ value: String?, for account: String) -> Bool {
         let base: [String: Any] = [
@@ -26,11 +27,18 @@ enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(base as CFDictionary)
-        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return true }
-        var item = base
-        item[kSecValueData as String] = Data(value.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+            let status = SecItemDelete(base as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let changes: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updated = SecItemUpdate(base as CFDictionary, changes as CFDictionary)
+        if updated == errSecSuccess { return true }
+        guard updated == errSecItemNotFound else { return false }
+        let item = base.merging(changes) { _, new in new }
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 
 /// One letter: swipe through its pages, see the envelope, read and edit the transcript.
 struct LetterView: View {
@@ -10,6 +11,9 @@ struct LetterView: View {
     @State private var pageIndex = 0
     @State private var zooming: ZoomTarget?
     @State private var confirmingDelete = false
+    /// Set when the letter is deleted: we leave the screen first and only delete once
+    /// it's gone, so nothing redraws from a deleted letter.
+    @State private var isDeleting = false
     @State private var editingDates = false
     @FocusState private var transcriptFocused: Bool
     @State private var reordering = false
@@ -17,6 +21,9 @@ struct LetterView: View {
     /// Who is reading the letter again ("Claude", or "this iPhone"), while it's happening.
     @State private var rereadingWith: String?
     @State private var rereadError: String?
+    /// "Claude" or "OpenAI" when AI reading is set up in Settings, otherwise the iPhone itself.
+    /// Looked up when the screen appears, not on every redraw (it reads the Keychain).
+    @State private var rereadProviderName = "this iPhone"
 
     private struct ZoomTarget: Identifiable {
         let id = UUID()
@@ -70,6 +77,7 @@ struct LetterView: View {
         }
         .background(Palette.paper.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
+        .onAppear { rereadProviderName = AIReader.configured()?.provider.title ?? "this iPhone" }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
@@ -78,8 +86,9 @@ struct LetterView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if let image = currentImage {
-                        ShareLink(item: Image(uiImage: image), preview: SharePreview("Page \(pageIndex + 1)", image: Image(uiImage: image))) {
+                    // The stored JPEG is shared as it is, so nothing is decoded until it's used.
+                    if let share = currentPageShare {
+                        ShareLink(item: share, preview: SharePreview(share.title, image: share.preview)) {
                             Label("Share this page", systemImage: "square.and.arrow.up")
                         }
                     }
@@ -99,6 +108,7 @@ struct LetterView: View {
                     .disabled(rereadingWith != nil)
                     Divider()
                     Button("Delete letter", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                        .disabled(rereadingWith != nil)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 17, weight: .semibold))
@@ -115,8 +125,7 @@ struct LetterView: View {
         }
         .confirmationDialog("Delete this letter?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete letter and pages", role: .destructive) {
-                modelContext.delete(letter)
-                try? modelContext.save()
+                isDeleting = true
                 dismiss()
             }
         } message: {
@@ -137,6 +146,11 @@ struct LetterView: View {
             LetterDatesView(letter: letter)
                 .presentationDetents([.medium])
         }
+        .onDisappear {
+            guard isDeleting else { return }
+            modelContext.delete(letter)
+            try? modelContext.save()
+        }
     }
 
     private var dateLine: String {
@@ -150,10 +164,11 @@ struct LetterView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var currentImage: UIImage? {
+    private var currentPageShare: SharedPage? {
         let pages = self.pages
-        guard pages.indices.contains(pageIndex) else { return nil }
-        return pages[pageIndex].imageData.flatMap(UIImage.init(data:))
+        guard pages.indices.contains(pageIndex), let data = pages[pageIndex].imageData else { return nil }
+        let preview = pages[pageIndex].thumbnail.map(Image.init(uiImage:)) ?? Image(systemName: "doc")
+        return SharedPage(data: data, title: "Page \(pageIndex + 1)", preview: preview)
     }
 
     // MARK: Sections
@@ -262,6 +277,8 @@ struct LetterView: View {
                     .foregroundStyle(Palette.airmailRed)
             }
             TextField("Nothing read yet. Type it here if you like.", text: $letter.transcript, axis: .vertical)
+                // Locked while it's being read again, since the new reading replaces it.
+                .disabled(rereadingWith != nil)
                 .mailbagFont(.message)
                 .foregroundStyle(letter.direction == .received ? Palette.airmailBlue : Palette.ink)
                 .focused($transcriptFocused)
@@ -286,13 +303,9 @@ struct LetterView: View {
         zooming = ZoomTarget(images: sides, start: 0, titles: ["Envelope front", "Envelope back"])
     }
 
-    /// "Claude" or "OpenAI" when AI reading is set up in Settings, otherwise the iPhone itself.
-    private var rereadProviderName: String {
-        AIReader.configured()?.provider.title ?? "this iPhone"
-    }
-
     /// Reads every page again with whatever Settings has chosen, and replaces the transcript.
     private func reread() async {
+        transcriptFocused = false
         let pages = self.pages
         let reader = AIReader.configured()
         let providerName = reader?.provider.title ?? "this iPhone"
@@ -336,6 +349,18 @@ struct LetterView: View {
         page.imageData = stored
         page.thumbnailData = thumbnail
         page.imageRevision += 1
+    }
+}
+
+/// One page's stored JPEG, for the share sheet.
+private struct SharedPage: Transferable {
+    let data: Data
+    let title: String
+    let preview: Image
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .jpeg) { $0.data }
+            .suggestedFileName { $0.title }
     }
 }
 
