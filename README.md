@@ -66,6 +66,16 @@ The globe button opens a world map of every country your cards came from, or wen
 
 <br clear="right">
 
+### Year in post
+
+<img src="docs/images/year-in-post.jpg" width="240" align="right" alt="Year in post poster: Your 2026 so far, 4 cards in, 2 out, 6 countries on a world map, the farthest card from Japan, four stamps and 6 letters with 3 pen pals">
+
+**Your year in post** on the Countries screen turns a year into one shareable poster: cards in and out, the countries on a map (and how many are new), the farthest card, a few stamps, and letters swapped with pen pals. Pick a whole calendar year or this year so far. Pen pal cards count only under Pen pals, as they stay off the map.
+
+The farthest card is measured from home, which is the country most of your sent cards' IDs start with (or the phone's region), using country centres read off the map (`Model/CountryCentres.swift`, made by `scripts/make-country-centres.py`). The poster is a SwiftUI view drawn with `ImageRenderer` at 1080 pixels wide, the same on screen as in the shared image.
+
+<br clear="right">
+
 ### Settings
 
 <img src="docs/images/settings.png" width="240" align="right" alt="Settings: scan size Small, Medium or Large, space used, and Read cards with AI: Off, Claude or OpenAI">
@@ -104,6 +114,7 @@ xcodebuild -project Mailbag.xcodeproj -scheme Mailbag \
 | 3 · Review | `Features/Review/ReviewView.swift` + `ReviewDraft.swift` |
 | 4 · Postcard | `Features/Detail/PostcardDetailView.swift`, `RegisterWebView.swift` |
 | Countries | `Features/Countries/` |
+| Year in post | `Features/YearInPost/`, `Model/YearInPost.swift` |
 | Stamps | `Features/Stamps/` + `Services/StampFinder.swift` |
 | Type & color | `Theme/Theme.swift`, `Theme/Components.swift` |
 

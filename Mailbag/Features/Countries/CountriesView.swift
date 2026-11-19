@@ -6,6 +6,7 @@ struct CountriesView: View {
     /// Cards swapped with a pen pal stay off the map; they live on the pen pal's screen.
     @Query(filter: #Predicate<Postcard> { $0.penPal == nil }, sort: \Postcard.date) private var postcards: [Postcard]
     @State private var direction: PostcardDirection = .received
+    @State private var showingYearInPost = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var cards: [CountedCard] { postcards.map(\.counted) }
@@ -23,6 +24,14 @@ struct CountriesView: View {
                     .mailbagFont(.body)
                     .foregroundStyle(Palette.inkMuted)
                     .padding(.top, 8)
+
+                Button {
+                    showingYearInPost = true
+                } label: {
+                    Label("Your year in post", systemImage: "calendar")
+                }
+                .buttonStyle(OutlineButtonStyle())
+                .padding(.top, 16)
 
                 PillPicker(options: PostcardDirection.allCases, selection: $direction.animation(.snappy)) {
                     $0 == .received ? "Received from" : "Sent to"
@@ -57,6 +66,9 @@ struct CountriesView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) { MonoLabel("Countries") }
+        }
+        .sheet(isPresented: $showingYearInPost) {
+            YearInPostView()
         }
     }
 
