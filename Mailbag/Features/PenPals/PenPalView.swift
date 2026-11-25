@@ -63,6 +63,8 @@ struct PenPalView: View {
                 PenPalProfileHeader(penPal: penPal)
                 LastLettersRow(penPal: penPal)
                     .padding(.top, 20)
+                PenPalAddressCard(penPal: penPal, onAdd: { editing = true })
+                    .padding(.top, 12)
                 // By value, like every other push: the Mailbag's stack is driven by a path.
                 NavigationLink(value: PenPalInterestsRoute(penPal: penPal)) {
                     Text("See interests")

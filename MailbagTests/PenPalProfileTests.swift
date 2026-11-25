@@ -82,3 +82,22 @@ struct PenPalLocationTests {
         #expect(LastLettersRow.ago(from: now, now: now, calendar: calendar) == "Today")
     }
 }
+
+struct PenPalAddressTests {
+    @Test("Name and country are added around the address when it doesn't have them")
+    func addsNameAndCountry() {
+        #expect(PenPalAddress.label(name: "Aino Virtanen", address: "Hämeenkatu 5\n33100 Tampere", country: "Finland")
+                == "Aino Virtanen\nHämeenkatu 5\n33100 Tampere\nFinland")
+    }
+
+    @Test("Nothing is repeated when the address already has the name and country")
+    func noRepeats() {
+        #expect(PenPalAddress.label(name: "Aino Virtanen", address: "AINO VIRTANEN\nHämeenkatu 5\n33100 Tampere\nfinland ", country: "Finland")
+                == "AINO VIRTANEN\nHämeenkatu 5\n33100 Tampere\nfinland")
+    }
+
+    @Test("No address gives no label, even with a country")
+    func empty() {
+        #expect(PenPalAddress.label(name: "Aino", address: " \n ", country: "Finland") == "")
+    }
+}

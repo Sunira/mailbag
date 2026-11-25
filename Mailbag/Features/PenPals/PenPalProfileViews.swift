@@ -217,3 +217,99 @@ struct PenPalInterestsView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
+
+enum PenPalAddress {
+    /// The address as you'd write it on an envelope: their name first unless the address
+    /// already starts with it, then the address, then the country unless it already ends with it.
+    /// Empty when there's no address.
+    static func label(name: String, address: String, country: String) -> String {
+        var lines = address
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return "" }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstName = name.split(separator: " ").first.map(String.init) ?? name
+        if !firstName.isEmpty, lines[0].range(of: firstName, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
+            lines.insert(name, at: 0)
+        }
+        let country = country.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !country.isEmpty, lines.last?.caseInsensitiveCompare(country) != .orderedSame {
+            lines.append(country)
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// Where to write to them: the whole address, ready to copy onto an envelope.
+/// With no address yet, a dashed prompt that opens Edit.
+struct PenPalAddressCard: View {
+    let penPal: PenPal
+    let onAdd: () -> Void
+    @State private var copied = false
+
+    private var label: String {
+        PenPalAddress.label(name: penPal.name, address: penPal.address, country: penPal.country)
+    }
+
+    var body: some View {
+        let label = self.label
+        if label.isEmpty {
+            Button(action: onAdd) {
+                HStack(spacing: 8) {
+                    Image(systemName: "envelope")
+                        .accessibilityHidden(true)
+                    Text("Add \(penPal.firstName)’s address")
+                        .mailbagFont(.label)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Palette.inkMuted)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.rule, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                .contentShape(RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    MonoLabel("Address")
+                    Text(label)
+                        .mailbagFont(.body)
+                        .foregroundStyle(Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                Button {
+                    UIPasteboard.general.string = label
+                    copied = true
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .mailbagFont(.monoLarge)
+                        .foregroundStyle(copied ? Palette.success : Palette.airmailBlue)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copied ? "Copied" : "Copy address")
+                .sensoryFeedback(.success, trigger: copied) { _, isNowCopied in isNowCopied }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .padding(.vertical, 10)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.hairline, lineWidth: 1))
+            .contextMenu {
+                Button("Copy address", systemImage: "doc.on.doc") { UIPasteboard.general.string = label }
+                Button("Edit address", systemImage: "pencil", action: onAdd)
+            }
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        }
+    }
+}
