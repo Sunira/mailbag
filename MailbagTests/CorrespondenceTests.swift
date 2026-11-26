@@ -104,3 +104,26 @@ struct LetterTextTests {
         #expect(LetterText.transcript(fromPages: ["One", "", "Two"]) == "One\n\nTwo")
     }
 }
+
+struct PenPalSortTests {
+    private let people: [(name: String, last: Date?)] = [
+        ("lena", Date(timeIntervalSince1970: 100)),
+        ("Aino", Date(timeIntervalSince1970: 900)),
+        ("Zoe", nil),
+        ("Kenji", Date(timeIntervalSince1970: 500)),
+        ("Bea", nil),
+    ]
+
+    private func order(_ sort: PenPalSort) -> [String] {
+        sort.sorted(people, name: \.name, lastDate: \.last).map(\.name)
+    }
+
+    @Test("Most recent first, with no letters yet last")
+    func recent() { #expect(order(.recent) == ["Aino", "Kenji", "lena", "Bea", "Zoe"]) }
+
+    @Test("Longest wait first, with no letters yet still last")
+    func longestWait() { #expect(order(.longestWait) == ["lena", "Kenji", "Aino", "Bea", "Zoe"]) }
+
+    @Test("By name, ignoring case")
+    func name() { #expect(order(.name) == ["Aino", "Bea", "Kenji", "lena", "Zoe"]) }
+}

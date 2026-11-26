@@ -18,6 +18,7 @@ enum Palette {
     /// Soft greyed pastels for small info tiles (a pen pal's last letters).
     static let mistBlue = Color(hex: 0xE2E7EF)
     static let mistRose = Color(hex: 0xEFE5E2)
+    static let mistGray = Color(hex: 0xE6E4E0)
 }
 
 extension Color {

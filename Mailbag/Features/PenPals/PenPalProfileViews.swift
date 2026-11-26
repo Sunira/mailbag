@@ -49,12 +49,11 @@ struct PenPalPortrait: View {
     }
 }
 
-/// Portrait, name with the location to its right, and a row of interest icons.
+/// Portrait, then the name with the location to its right.
 struct PenPalProfileHeader: View {
     let penPal: PenPal
 
     var body: some View {
-        let icons = InterestIcon.symbols(for: penPal.interests)
         VStack(spacing: 16) {
             PenPalPortrait(penPal: penPal, size: 128)
                 .frame(maxWidth: .infinity)
@@ -82,23 +81,6 @@ struct PenPalProfileHeader: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Lives in \(location)")
                 }
-            }
-
-            if !icons.isEmpty {
-                HStack(spacing: 10) {
-                    ForEach(icons, id: \.symbol) { icon in
-                        Image(systemName: icon.symbol)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(Palette.airmailBlue)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(Palette.card))
-                            .overlay(Circle().strokeBorder(Palette.hairline, lineWidth: 1))
-                            .accessibilityLabel(icon.interest)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Interests")
             }
         }
     }
@@ -179,45 +161,6 @@ struct LastLettersRow: View {
     }
 }
 
-/// Everything you know about a pen pal, from their letters: likes, life events, dates.
-struct PenPalInterestsView: View {
-    let penPal: PenPal
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 14) {
-                    PenPalPortrait(penPal: penPal, size: 56)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("About \(penPal.firstName)")
-                            .mailbagFont(.title)
-                            .foregroundStyle(Palette.ink)
-                            .accessibilityAddTraits(.isHeader)
-                        MonoLabel("From their letters")
-                    }
-                }
-                if (penPal.details ?? []).isEmpty {
-                    Text("Nothing here yet. Open one of \(penPal.firstName)’s letters and tap “Find details about \(penPal.firstName)” to pick out what they like, what’s happening in their life, and dates to remember.")
-                        .mailbagFont(.body)
-                        .foregroundStyle(Palette.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
-                } else {
-                    PenPalDetailsCard(penPal: penPal, showsTitle: false)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 8)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Palette.paper.ignoresSafeArea())
-        .containerBackground(Palette.paper, for: .navigation)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-    }
-}
-
 enum PenPalAddress {
     /// The address as you'd write it on an envelope: their name first unless the address
     /// already starts with it, then the address, then the country unless it already ends with it.
@@ -241,75 +184,3 @@ enum PenPalAddress {
     }
 }
 
-/// Where to write to them: the whole address, ready to copy onto an envelope.
-/// With no address yet, a dashed prompt that opens Edit.
-struct PenPalAddressCard: View {
-    let penPal: PenPal
-    let onAdd: () -> Void
-    @State private var copied = false
-
-    private var label: String {
-        PenPalAddress.label(name: penPal.name, address: penPal.address, country: penPal.country)
-    }
-
-    var body: some View {
-        let label = self.label
-        if label.isEmpty {
-            Button(action: onAdd) {
-                HStack(spacing: 8) {
-                    Image(systemName: "envelope")
-                        .accessibilityHidden(true)
-                    Text("Add \(penPal.firstName)’s address")
-                        .mailbagFont(.label)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(Palette.inkMuted)
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.rule, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-                .contentShape(RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.plain)
-        } else {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 6) {
-                    MonoLabel("Address")
-                    Text(label)
-                        .mailbagFont(.body)
-                        .foregroundStyle(Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                Button {
-                    UIPasteboard.general.string = label
-                    copied = true
-                } label: {
-                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .mailbagFont(.monoLarge)
-                        .foregroundStyle(copied ? Palette.success : Palette.airmailBlue)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(copied ? "Copied" : "Copy address")
-                .sensoryFeedback(.success, trigger: copied) { _, isNowCopied in isNowCopied }
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 8)
-            .padding(.vertical, 10)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.hairline, lineWidth: 1))
-            .contextMenu {
-                Button("Copy address", systemImage: "doc.on.doc") { UIPasteboard.general.string = label }
-                Button("Edit address", systemImage: "pencil", action: onAdd)
-            }
-            .task(id: copied) {
-                guard copied else { return }
-                try? await Task.sleep(for: .seconds(1.5))
-                copied = false
-            }
-        }
-    }
-}

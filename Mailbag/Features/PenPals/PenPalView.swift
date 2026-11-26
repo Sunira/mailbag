@@ -2,19 +2,13 @@ import SwiftUI
 import SwiftData
 import PhotosUI
 
-/// Pushes a pen pal's interests page (see `CollectionView`'s destinations).
-struct PenPalInterestsRoute: Hashable {
-    let penPal: PenPal
-}
-
-/// One pen pal: every letter (and postcard) back and forth, newest first,
-/// theirs on the left and yours on the right.
+/// One pen pal's letters: a slim header that opens their profile, then every
+/// letter (and postcard) back and forth, newest first, theirs on the left and yours on the right.
 struct PenPalView: View {
     let penPal: PenPal
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @State private var editing = false
     @State private var confirmingDelete = false
     /// Set when the pen pal is deleted (true keeps their postcards). We leave the screen
     /// first and only delete once it's gone, so nothing redraws from a deleted pen pal.
@@ -60,17 +54,7 @@ struct PenPalView: View {
         let items = self.items
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PenPalProfileHeader(penPal: penPal)
-                LastLettersRow(penPal: penPal)
-                    .padding(.top, 20)
-                PenPalAddressCard(penPal: penPal, onAdd: { editing = true })
-                    .padding(.top, 12)
-                // By value, like every other push: the Mailbag's stack is driven by a path.
-                NavigationLink(value: PenPalInterestsRoute(penPal: penPal)) {
-                    Text("See interests")
-                }
-                .buttonStyle(OutlineButtonStyle())
-                .padding(.top, 16)
+                header(status: status, since: items.last?.exchange.date)
                 if items.isEmpty {
                     Text("Start with your own letter to \(penPal.firstName) or with theirs. Every letter lines up here, back and forth.")
                         .mailbagFont(.body)
@@ -93,14 +77,8 @@ struct PenPalView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                if let first = items.last {
-                    MonoLabel("Since \(first.exchange.date.formatted(.dateTime.month(.abbreviated).year()))")
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) { moreMenu }
         }
-        .sheet(isPresented: $editing) { PenPalEditView(penPal: penPal) }
         .confirmationDialog("Delete \(penPal.name)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             if (penPal.postcards ?? []).isEmpty {
                 Button("Delete pen pal and letters", role: .destructive) { delete(keepingPostcards: false) }
@@ -138,6 +116,48 @@ struct PenPalView: View {
     }
 
     // MARK: Sections
+
+    /// Small portrait, name, where they live and since when. Opens the profile.
+    private func header(status: CorrespondenceStatus, since: Date?) -> some View {
+        let location = PenPalLocation.text(address: penPal.address, country: penPal.country)
+        let sinceText = since.map { "Since \($0.formatted(.dateTime.month(.abbreviated).year()))" }
+        // By value, like every other push: the Mailbag's stack is driven by a path.
+        return NavigationLink(value: PenPalProfileRoute(penPal: penPal, fromLetters: true)) {
+            HStack(spacing: 12) {
+                PenPalPortrait(penPal: penPal, size: 48)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(penPal.name)
+                        .mailbagFont(.cardTitle)
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityAddTraits(.isHeader)
+                    if !location.isEmpty {
+                        MonoLabel(location)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    if let sinceText {
+                        MonoLabel(sinceText)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let badge = status.badge {
+                    StatusBadge(text: badge.text, color: badge.color)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.inkMuted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.bottom, 14)
+            .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens \(penPal.firstName)’s profile")
+        }
+        .buttonStyle(.plain)
+    }
 
     private func timeline(_ items: [Item]) -> some View {
         let replyGaps = Dictionary(
@@ -238,7 +258,6 @@ struct PenPalView: View {
 
     private var moreMenu: some View {
         Menu {
-            Button("Edit", systemImage: "pencil") { editing = true }
             Button("Scan a postcard", systemImage: "camera") { startPostcardScan() }
             Button("Import my letter from Photos", systemImage: "photo.on.rectangle") {
                 scanRequest = LetterScanRequest(penPal: penPal, direction: .sent, fromPhotos: true)

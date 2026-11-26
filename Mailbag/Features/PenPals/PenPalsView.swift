@@ -1,38 +1,22 @@
 import SwiftUI
 import SwiftData
 
-/// The Pen pals screen: everyone you write to, grouped by whose turn it is.
+/// The Pen pals screen: everyone you write to, sorted by their last letter or by name.
 struct PenPalsView: View {
     @Query(sort: \PenPal.name) private var allPenPals: [PenPal]
     @State private var addingPenPal = false
     @State private var scanRequest: LetterScanRequest?
     @State private var showingArchived = false
+    @AppStorage("penPalSort") private var sort: PenPalSort = .recent
     /// Set by the bottom bar's buttons: ask whose letter it is, then scan (or import, when true).
     @State private var askingWhoseLetter: Bool?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private struct Row: Identifiable {
-        let penPal: PenPal
-        let status: CorrespondenceStatus
-        var id: PersistentIdentifier { penPal.persistentModelID }
-    }
-
-    private struct RowGroup: Identifiable {
-        let section: CorrespondenceStatus.Section
-        let rows: [Row]
-        var id: CorrespondenceStatus.Section { section }
-    }
-
     private var penPals: [PenPal] { allPenPals.filter { !$0.isArchived } }
     private var archived: [PenPal] { allPenPals.filter(\.isArchived) }
 
-    /// The sections that have anyone in them, in order; names alphabetical within each.
-    private func groups(now: Date) -> [RowGroup] {
-        let rows = penPals.map { Row(penPal: $0, status: $0.status(now: now)) }
-        return CorrespondenceStatus.Section.allCases.compactMap { section in
-            let inSection = rows.filter { $0.status.section == section }
-            return inSection.isEmpty ? nil : RowGroup(section: section, rows: inSection)
-        }
+    private var sortedPenPals: [PenPal] {
+        sort.sorted(penPals, name: \.name, lastDate: \.lastExchangeDate)
     }
 
     var body: some View {
@@ -50,20 +34,14 @@ struct PenPalsView: View {
                 if penPals.isEmpty {
                     emptyState
                 } else {
-                    ForEach(groups(now: now)) { group in
-                        MonoLabel(group.section.title, color: color(for: group.section))
-                            .padding(.top, 24)
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(group.rows) { row in
-                            NavigationLink(value: row.penPal) {
-                                self.row(row.penPal, status: row.status)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { scanMenu(for: row.penPal) }
-                        }
+                    PillPicker(options: PenPalSort.allCases, selection: $sort, title: \.title)
+                        .padding(.top, 18)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Sort by")
+                    ForEach(sortedPenPals) { penPal in
+                        row(penPal, status: penPal.status(now: now))
                     }
                 }
-
                 if !archived.isEmpty {
                     Button(showingArchived ? "Hide archived" : "Show archived (\(archived.count))") {
                         withAnimation(.snappy) { showingArchived.toggle() }
@@ -74,9 +52,7 @@ struct PenPalsView: View {
                     .padding(.top, 20)
                     if showingArchived {
                         ForEach(archived) { penPal in
-                            NavigationLink(value: penPal) { row(penPal, status: penPal.status(now: now)) }
-                                .buttonStyle(.plain)
-                                .contextMenu { scanMenu(for: penPal) }
+                            row(penPal, status: penPal.status(now: now))
                                 .opacity(0.7)
                         }
                     }
@@ -112,34 +88,40 @@ struct PenPalsView: View {
         }
     }
 
-    private func color(for section: CorrespondenceStatus.Section) -> Color {
-        switch section {
-        case .yourTurn: Palette.airmailRed
-        case .onItsWay: Palette.airmailBlue
-        case .quiet: Palette.inkMuted
-        }
-    }
-
+    /// The portrait opens their profile; the rest of the row opens your letters.
     private func row(_ penPal: PenPal, status: CorrespondenceStatus) -> some View {
         HStack(spacing: 14) {
-            CountryStamp(country: penPal.country, tilt: CountryStamp.tilt(for: penPal.name))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(penPal.name)
-                    .mailbagFont(.cardTitle)
-                    .foregroundStyle(Palette.ink)
-                Text(status.summary(firstName: penPal.firstName))
-                    .mailbagFont(.caption)
-                    .foregroundStyle(Palette.inkMuted)
+            NavigationLink(value: PenPalProfileRoute(penPal: penPal)) {
+                PenPalRowPortrait(penPal: penPal)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let badge = status.badge {
-                StatusBadge(text: badge.text, color: badge.color)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(penPal.name)’s profile")
+
+            NavigationLink(value: penPal) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(penPal.name)
+                            .mailbagFont(.cardTitle)
+                            .foregroundStyle(Palette.ink)
+                        Text(status.summary(firstName: penPal.firstName))
+                            .mailbagFont(.caption)
+                            .foregroundStyle(Palette.inkMuted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let badge = status.badge {
+                        StatusBadge(text: badge.text, color: badge.color)
+                    }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Opens your letters")
             }
+            .buttonStyle(.plain)
+            .contextMenu { scanMenu(for: penPal) }
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 
     private var emptyState: some View {

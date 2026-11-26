@@ -241,7 +241,7 @@ struct CollectionView: View {
             }
             .navigationDestination(for: PenPal.self) { PenPalView(penPal: $0) }
             .navigationDestination(for: Letter.self) { LetterView(letter: $0) }
-            .navigationDestination(for: PenPalInterestsRoute.self) { PenPalInterestsView(penPal: $0.penPal) }
+            .navigationDestination(for: PenPalProfileRoute.self) { PenPalProfileView(penPal: $0.penPal, fromLetters: $0.fromLetters) }
         }
         .fullScreenCover(isPresented: $isScanning, onDismiss: beginReviewOfScan) {
             DocumentScanner(onFinish: { pages in

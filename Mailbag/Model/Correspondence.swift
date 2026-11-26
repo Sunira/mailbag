@@ -144,3 +144,49 @@ extension PenPal {
         Correspondence.status(of: exchanges, now: now)
     }
 }
+
+/// How the Pen pals list is ordered.
+enum PenPalSort: String, CaseIterable, Sendable {
+    /// Newest letter (either way) first.
+    case recent
+    /// Longest since the last letter (either way) first.
+    case longestWait
+    case name
+
+    var title: String {
+        switch self {
+        case .recent: "Most recent"
+        case .longestWait: "Longest wait"
+        case .name: "Name"
+        }
+    }
+
+    /// Sorts by `lastDate`, or by name. Anyone with no letters yet goes last when sorting
+    /// by date, since there's nothing to measure; names break ties.
+    func sorted<T>(_ items: [T], name: (T) -> String, lastDate: (T) -> Date?) -> [T] {
+        let keyed = items.map { (item: $0, name: name($0), date: lastDate($0)) }
+        func byName(_ a: (item: T, name: String, date: Date?), _ b: (item: T, name: String, date: Date?)) -> Bool {
+            a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+        return keyed.sorted { a, b in
+            switch self {
+            case .name:
+                return byName(a, b)
+            case .recent, .longestWait:
+                switch (a.date, b.date) {
+                case let (x?, y?) where x != y: return self == .recent ? x > y : x < y
+                case (nil, _?): return false
+                case (_?, nil): return true
+                default: return byName(a, b)
+                }
+            }
+        }.map(\.item)
+    }
+}
+
+extension PenPal {
+    /// When the newest letter or postcard, either way, is dated.
+    var lastExchangeDate: Date? {
+        Correspondence.latest(exchanges)?.date
+    }
+}
