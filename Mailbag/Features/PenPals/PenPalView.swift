@@ -14,6 +14,8 @@ struct PenPalView: View {
     /// first and only delete once it's gone, so nothing redraws from a deleted pen pal.
     @State private var pendingDelete: Bool?
     @State private var scanRequest: LetterScanRequest?
+    /// Letters the AI reader couldn't summarise this time, so they aren't retried in a loop.
+    @State private var summaryFailures: Set<PersistentIdentifier> = []
 
     // Scanning a postcard swapped with this pen pal
     @State private var scanningPostcard = false
@@ -94,6 +96,7 @@ struct PenPalView: View {
             performDelete(keepingPostcards: keepingPostcards)
         }
         .letterScanFlow($scanRequest)
+        .task(id: letterToSummarize?.persistentModelID) { await summarizeNextLetter() }
         .fullScreenCover(isPresented: $scanningPostcard, onDismiss: beginPostcardReview) {
             DocumentScanner(onFinish: { pages in
                 scannedPostcard = pages
@@ -205,9 +208,9 @@ struct PenPalView: View {
         let date = letter.date.formatted(.dateTime.month(.abbreviated).day())
         let pages = "\(letter.pageCount) pp"
         let transit = Correspondence.transitDays(letter.exchange).map { " · \($0)d en route" } ?? ""
-        let firstLine = letter.transcript
-            .split(whereSeparator: \.isNewline)
-            .first.map(String.init) ?? ""
+        let firstLine = letter.summary.isEmpty
+            ? letter.transcript.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            : letter.summary
         return HStack(alignment: .top, spacing: 12) {
             PageStack(thumbnails: letter.pageThumbnails)
             VStack(alignment: .leading, spacing: 4) {
@@ -319,6 +322,35 @@ struct PenPalView: View {
     }
 
     // MARK: Actions
+
+    /// The newest letter whose summary is missing or out of date, if any.
+    private var letterToSummarize: Letter? {
+        (penPal.letters ?? [])
+            .filter { !summaryFailures.contains($0.persistentModelID) }
+            .filter { LetterSummary.needsSummary(transcript: $0.transcript, fingerprint: $0.summaryFingerprint) }
+            .max { $0.date < $1.date }
+    }
+
+    /// Asks the AI reader (when one is set up in Settings) for a one-sentence summary of
+    /// one letter. Saving it changes `letterToSummarize`, which runs this again for the next.
+    private func summarizeNextLetter() async {
+        guard let letter = letterToSummarize, let reader = AIReader.configured() else { return }
+        let transcript = letter.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let summary = try await reader.summarizeLetter(transcript, direction: letter.direction, penPalName: penPal.firstName)
+            guard !Task.isCancelled, letter.transcript.trimmingCharacters(in: .whitespacesAndNewlines) == transcript else { return }
+            if summary.isEmpty {
+                summaryFailures.insert(letter.persistentModelID)
+                return
+            }
+            letter.summary = summary
+            letter.summaryFingerprint = LetterSummary.fingerprint(transcript)
+            modelContext.saveReportingFailure()
+        } catch {
+            guard !Task.isCancelled else { return }
+            summaryFailures.insert(letter.persistentModelID)
+        }
+    }
 
     private func delete(keepingPostcards: Bool) {
         pendingDelete = keepingPostcards

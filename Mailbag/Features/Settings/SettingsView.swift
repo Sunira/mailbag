@@ -151,7 +151,7 @@ struct SettingsView: View {
 
                 checkRow
 
-                Text("Each read sends the back of the card, shrunk to 1280 pixels on its long side (about 1,400 image tokens), to \(provider.title). That includes any address written on it. Cards you already saved are only sent when you tap “Read with \(provider.title)” while editing.")
+                Text("Each read sends the back of the card, shrunk to 1280 pixels on its long side (about 1,400 image tokens), to \(provider.title). That includes any address written on it. Cards you already saved are only sent when you tap “Read with \(provider.title)” while editing. A letter’s text (not its scans) is also sent once, to write the one-line summary shown on your pen pal’s timeline.")
                     .mailbagFont(.caption)
                     .foregroundStyle(Palette.inkMuted)
             }

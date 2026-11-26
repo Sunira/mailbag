@@ -49,6 +49,11 @@ final class Letter {
     var receivedDate: Date?
     /// The whole letter as text, pages in order: typed, read on device, or read by the AI reader.
     var transcript: String = ""
+    /// One sentence about the letter, written by the AI reader, shown on the timeline.
+    var summary: String = ""
+    /// `LetterSummary.fingerprint` of the transcript the summary was written from, so an
+    /// edited transcript gets a new summary.
+    var summaryFingerprint: String = ""
     var createdAt: Date = Date.now
 
     var penPal: PenPal?

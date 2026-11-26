@@ -279,6 +279,12 @@ struct AIReader: Sendable {
         """
     }
 
+    /// One short sentence about a letter, for the timeline. Text only (the transcript).
+    func summarizeLetter(_ transcript: String, direction: PostcardDirection, penPalName: String) async throws -> String {
+        let prompt = LetterSummary.prompt(transcript: transcript, direction: direction, name: penPalName)
+        return LetterSummary.parse(try await send(makeRequest(jpeg: nil, prompt: prompt, maxTokens: 200)))
+    }
+
     /// A tiny text-only request, used by Settings to check the key and model.
     func verify() async throws {
         _ = try await send(makeRequest(jpeg: nil, prompt: "Reply with the single word OK.", maxTokens: 16))
