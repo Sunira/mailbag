@@ -219,7 +219,9 @@ struct PenPalView: View {
                     Text(firstLine)
                         .mailbagFont(.message)
                         .foregroundStyle(isTheirs ? Palette.airmailBlue : Palette.ink)
-                        .lineLimit(2)
+                        // A summary is shown whole, the card growing to fit; a first line is cut at two.
+                        .lineLimit(letter.summary.isEmpty ? 2 : nil)
+                        .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                 }
             }
